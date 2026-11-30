@@ -50,11 +50,27 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  if (window.__msgreaderReady || window.MsgReader) {
-    markParserReady('MSG parser ready.');
-  } else {
+  function syncMsgReaderState() {
+    const ready = Boolean(window.__msgreaderReady || window.MsgReader);
+    openFileBtn.disabled = false;
+    openDirBtn.disabled = false;
+    if (ready) {
+      markParserReady('MSG parser ready.');
+      return true;
+    }
+    return false;
+  }
+
+  if (!syncMsgReaderState()) {
     window.addEventListener('msgreader:ready', () => markParserReady('MSG parser ready.'), { once: true });
+    const pollId = setInterval(() => {
+      if (syncMsgReaderState()) {
+        clearInterval(pollId);
+      }
+    }, 150);
+
     setTimeout(() => {
+      clearInterval(pollId);
       if (!parserReady) {
         markParserReady('MSG parser timeout; fallback extraction active.');
       }
@@ -851,4 +867,196 @@ document.addEventListener('DOMContentLoaded', () => {
       if (dayKey) {
         const dayStats = { total: 0, passed: 0 };
         records.forEach(rec => {
-          dayStats.
+          dayStats.total += rec.count;
+          if (rec.dmarcPassed === 'pass') dayStats.passed += rec.count;
+        });
+        currentDailyMap.set(dayKey, dayStats);
+      }
+
+      const metrics = computeMetrics(records);
+
+      renderDetailTable(records, orgName, domain, false);
+      renderTopReportersTable(records);
+      renderTopSendersTable(records);
+      renderSendersOverviewTable(records);
+      renderDailyOverview(currentDailyMap);
+
+      reportersDetails.classList.remove('hidden');
+      reportersDetails.open = true;
+      sendersDetails.classList.remove('hidden');
+      sendersDetails.open = false;
+
+      summarySection.innerHTML = `
+        <div class="summary-item"><strong>Reporter / Domain</strong><span>${orgName}</span><div class="summary-sub">${domain} · ${metrics.total} msgs</div></div>
+        <div class="summary-item"><strong>DMARC Pass</strong><span><span class="badge ${getPercentBadgeClass(metrics.dmarcPct)}">${metrics.dmarcPct.toFixed(1)}%</span></span><div class="summary-sub">${metrics.dispText}</div></div>
+        <div class="summary-item"><strong>SPF Auth / Align</strong><span>${metrics.spfAuthPct.toFixed(1)}% / ${metrics.spfAlignPct.toFixed(1)}%</span><div class="summary-sub">auth / aligned</div></div>
+        <div class="summary-item"><strong>DKIM Auth / Align</strong><span>${metrics.dkimAuthPct.toFixed(1)}% / ${metrics.dkimAlignPct.toFixed(1)}%</span><div class="summary-sub">${beginDate} – ${endDate}</div></div>
+      `;
+      summarySection.classList.remove('hidden');
+      topReportersSection.classList.remove('hidden');
+      topSendersSection.classList.remove('hidden');
+      fileInfo.textContent = `Showing report from: ${file.name}`;
+    } catch (err) {
+      fileInfo.textContent = `Error: ${err.message}`;
+    } finally {
+      singleFileInput.value = '';
+    }
+  });
+
+  dirInput.addEventListener('change', async (event) => {
+    const files = Array.from(event.target.files).filter(file => {
+      const name = file.name.toLowerCase();
+      return name.endsWith('.xml') || name.endsWith('.gz') || name.endsWith('.zip') || name.endsWith('.eml') || name.endsWith('.msg');
+    });
+
+    if (files.length === 0) {
+      fileInfo.textContent = 'No valid DMARC report files found in the selected directory.';
+      return;
+    }
+
+    rawDetails.classList.add('hidden');
+    fileInfo.textContent = `Found ${files.length} files in directory. Processing...`;
+
+    directoryCache = {};
+    currentRecords = [];
+    currentDailyMap = new Map();
+    let successfulFiles = 0;
+    let minTimestamp = Infinity;
+    let maxTimestamp = -Infinity;
+    const failedFiles = [];
+
+    for (const file of files) {
+      try {
+        const rawXmlText = await extractXmlFromFile(file);
+        const parser = new DOMParser();
+        const xmlDoc = parser.parseFromString(rawXmlText, 'application/xml');
+        if (xmlDoc.getElementsByTagName('parsererror').length > 0) {
+          throw new Error('XML Parser Error: Malformed XML');
+        }
+
+        const meta = xmlDoc.getElementsByTagName('report_metadata')[0];
+        const policy = xmlDoc.getElementsByTagName('policy_published')[0];
+        const dateRange = meta ? meta.getElementsByTagName('date_range')[0] : null;
+
+        const orgName = getText(meta, 'org_name', 'Unknown Reporter');
+        const domain = getText(policy, 'domain', '');
+
+        const beginTs = parseInt(getText(dateRange, 'begin', '0'), 10);
+        const endTs = parseInt(getText(dateRange, 'end', '0'), 10);
+        if (!isNaN(beginTs) && beginTs > 0 && beginTs < minTimestamp) minTimestamp = beginTs;
+        if (!isNaN(endTs) && endTs > 0 && endTs > maxTimestamp) maxTimestamp = endTs;
+
+        const dayKey = unixToUtcDay(beginTs);
+
+        if (!directoryCache[orgName]) {
+          directoryCache[orgName] = { orgName, domain, fileCount: 0, totalMessages: 0, passMessages: 0, records: [] };
+        }
+        directoryCache[orgName].fileCount++;
+
+        const records = Array.from(xmlDoc.getElementsByTagName('record')).map(r => parseRecordNode(r, orgName, dayKey));
+        records.forEach(rec => {
+          currentRecords.push(rec);
+          directoryCache[orgName].totalMessages += rec.count;
+          if (rec.dmarcPassed === 'pass') {
+            directoryCache[orgName].passMessages += rec.count;
+          }
+          directoryCache[orgName].records.push(rec);
+
+          if (dayKey) {
+            if (!currentDailyMap.has(dayKey)) {
+              currentDailyMap.set(dayKey, { total: 0, passed: 0 });
+            }
+            const dEntry = currentDailyMap.get(dayKey);
+            dEntry.total += rec.count;
+            if (rec.dmarcPassed === 'pass') dEntry.passed += rec.count;
+          }
+        });
+
+        successfulFiles++;
+      } catch (e) {
+        failedFiles.push({ name: file.webkitRelativePath || file.name, error: e.message });
+      }
+    }
+
+    const metrics = computeMetrics(currentRecords);
+    renderOverviewTable();
+    renderTopReportersTable(currentRecords);
+    renderTopSendersTable(currentRecords);
+    renderSendersOverviewTable(currentRecords);
+    renderDailyOverview(currentDailyMap);
+
+    const rangeStr = (minTimestamp !== Infinity && maxTimestamp !== -Infinity)
+      ? `${formatUnixDate(minTimestamp)} – ${formatUnixDate(maxTimestamp)}`
+      : 'Not available';
+
+    summarySection.innerHTML = `
+      <div class="summary-item"><strong>Files / Messages</strong><span>${successfulFiles} ok · ${failedFiles.length} fail</span><div class="summary-sub">${metrics.total} msgs · ${Object.keys(directoryCache).length} reporters</div></div>
+      <div class="summary-item"><strong>DMARC Pass</strong><span><span class="badge ${getPercentBadgeClass(metrics.dmarcPct)}">${metrics.dmarcPct.toFixed(1)}%</span></span><div class="summary-sub">${metrics.dispText}</div></div>
+      <div class="summary-item"><strong>SPF Auth / Align</strong><span>${metrics.spfAuthPct.toFixed(1)}% / ${metrics.spfAlignPct.toFixed(1)}%</span><div class="summary-sub">auth / aligned</div></div>
+      <div class="summary-item"><strong>DKIM Auth / Align</strong><span>${metrics.dkimAuthPct.toFixed(1)}% / ${metrics.dkimAlignPct.toFixed(1)}%</span><div class="summary-sub">${rangeStr}</div></div>
+    `;
+    summarySection.classList.remove('hidden');
+
+    topReportersSection.classList.remove('hidden');
+    topSendersSection.classList.remove('hidden');
+    reportersDetails.classList.remove('hidden');
+    reportersDetails.open = false;
+    sendersDetails.classList.remove('hidden');
+    sendersDetails.open = false;
+
+    if (failedFiles.length > 0) {
+      warningsWrapper.className = 'warnings-container';
+      warningsWrapper.innerHTML = `
+        <details style="margin-top: 0;">
+          <summary>${failedFiles.length} file(s) failed to load (Click to inspect details)</summary>
+          <div class="warnings-list">
+            ${failedFiles.map(f => `<div><strong>${f.name}:</strong> ${f.error}</div>`).join('')}
+          </div>
+        </details>
+      `;
+      warningsWrapper.classList.remove('hidden');
+    } else {
+      warningsWrapper.classList.add('hidden');
+    }
+
+    fileInfo.textContent = `Directory analysis complete: ${successfulFiles} loaded, ${failedFiles.length} failed.`;
+    dirInput.value = '';
+  });
+
+  function renderOverviewTable() {
+    detailNav.classList.add('hidden');
+    tableHeaderRow.innerHTML = `
+      <th>Reporter (Org)</th>
+      <th>Reports</th>
+      <th>Total Messages</th>
+      <th>Volume Share</th>
+      <th>DMARC Pass %</th>
+    `;
+    tableBody.innerHTML = '';
+
+    const totalGlobalMessages = Object.values(directoryCache).reduce((sum, d) => sum + d.totalMessages, 0);
+
+    Object.keys(directoryCache).forEach(org => {
+      const data = directoryCache[org];
+      const share = totalGlobalMessages > 0 ? ((data.totalMessages / totalGlobalMessages) * 100).toFixed(1) : '0.0';
+      const passPercent = data.totalMessages > 0 ? (data.passMessages / data.totalMessages) * 100 : 0;
+      const passBadgeClass = getPercentBadgeClass(passPercent);
+
+      const tr = document.createElement('tr');
+      tr.className = 'clickable-row';
+      tr.innerHTML = `
+        <td><strong>${org}</strong></td>
+        <td>${data.fileCount}</td>
+        <td><strong>${data.totalMessages}</strong></td>
+        <td>${share}%</td>
+        <td><span class="badge ${passBadgeClass}">${passPercent.toFixed(1)}%</span></td>
+      `;
+
+      tr.addEventListener('click', () => {
+        renderDetailTable(data.records, data.orgName, data.domain, true);
+      });
+
+      tableBody.appendChild(tr);
+    });
+  }
+});
