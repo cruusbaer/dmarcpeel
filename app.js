@@ -1,4 +1,6 @@
 document.addEventListener('DOMContentLoaded', () => {
+  const PAGE_SIZE = 5;
+
   const openDirBtn = document.getElementById('openDirBtn');
   const dirInput = document.getElementById('dirInput');
   const openFileBtn = document.getElementById('openFileBtn');
@@ -6,29 +8,49 @@ document.addEventListener('DOMContentLoaded', () => {
   const loadingStatus = document.getElementById('loadingStatus');
   const fileInfo = document.getElementById('fileInfo');
   const summarySection = document.getElementById('summarySection');
+
   const topReportersSection = document.getElementById('topReportersSection');
   const reporterTabs = document.getElementById('reporterTabs');
   const topReportersBody = document.getElementById('topReportersBody');
+  const repPrevBtn = document.getElementById('repPrevBtn');
+  const repNextBtn = document.getElementById('repNextBtn');
+  const repPageRange = document.getElementById('repPageRange');
+
   const topSendersSection = document.getElementById('topSendersSection');
   const senderTabs = document.getElementById('senderTabs');
   const topSendersBody = document.getElementById('topSendersBody');
+  const sndPrevBtn = document.getElementById('sndPrevBtn');
+  const sndNextBtn = document.getElementById('sndNextBtn');
+  const sndPageRange = document.getElementById('sndPageRange');
+
   const dailyInlineSection = document.getElementById('dailyInlineSection');
   const dailyInlineGrid = document.getElementById('dailyInlineGrid');
   const dailyDetails = document.getElementById('dailyDetails');
   const dailyDetailsGrid = document.getElementById('dailyDetailsGrid');
   const warningsWrapper = document.getElementById('warningsWrapper');
+
   const reportersDetails = document.getElementById('reportersDetails');
   const tableHeaderRow = document.getElementById('tableHeaderRow');
   const tableBody = document.getElementById('tableBody');
   const detailNav = document.getElementById('detailNav');
   const backToOverviewBtn = document.getElementById('backToOverviewBtn');
   const detailTitle = document.getElementById('detailTitle');
+  const reportersFilterInput = document.getElementById('reportersFilterInput');
+  const reportersOnlyFailCheckbox = document.getElementById('reportersOnlyFailCheckbox');
+  const reportersRowCount = document.getElementById('reportersRowCount');
+  const exportReportersCsvBtn = document.getElementById('exportReportersCsvBtn');
+
   const sendersDetails = document.getElementById('sendersDetails');
   const sendersHeaderRow = document.getElementById('sendersHeaderRow');
   const sendersBody = document.getElementById('sendersBody');
   const senderDetailNav = document.getElementById('senderDetailNav');
   const backToSendersOverviewBtn = document.getElementById('backToSendersOverviewBtn');
   const senderDetailTitle = document.getElementById('senderDetailTitle');
+  const sendersFilterInput = document.getElementById('sendersFilterInput');
+  const sendersOnlyFailCheckbox = document.getElementById('sendersOnlyFailCheckbox');
+  const sendersRowCount = document.getElementById('sendersRowCount');
+  const exportSendersCsvBtn = document.getElementById('exportSendersCsvBtn');
+
   const rawDetails = document.getElementById('rawDetails');
   const output = document.getElementById('output');
   const aboutTabs = document.getElementById('aboutTabs');
@@ -36,8 +58,34 @@ document.addEventListener('DOMContentLoaded', () => {
   let directoryCache = {};
   let currentRecords = [];
   let currentDailyMap = new Map();
+
   let activeReporterTab = 'failed';
+  let reporterPage = 0;
+
   let activeSenderTab = 'failed';
+  let senderPage = 0;
+
+  // Reporters table state: mode 'overview' | 'detail'
+  let reportersTableState = {
+    mode: 'overview',
+    orgName: null,
+    domain: '',
+    records: [],
+    sortKey: 'totalMessages',
+    sortDir: 'desc'
+  };
+
+  // Senders table state: mode 'overview' | 'detail'
+  let sendersTableState = {
+    mode: 'overview',
+    senderRow: null,
+    sortKey: 'messages',
+    sortDir: 'desc'
+  };
+
+  let lastExportedReportersCsv = { filename: 'reporters.csv', headers: [], rows: [] };
+  let lastExportedSendersCsv = { filename: 'senders.csv', headers: [], rows: [] };
+
   let parserReady = false;
 
   function markParserReady(msg) {
@@ -80,8 +128,40 @@ document.addEventListener('DOMContentLoaded', () => {
 
   openDirBtn.addEventListener('click', () => dirInput.click());
   openFileBtn.addEventListener('click', () => singleFileInput.click());
-  backToOverviewBtn.addEventListener('click', () => renderOverviewTable());
-  backToSendersOverviewBtn.addEventListener('click', () => renderSendersOverviewTable(currentRecords));
+
+  backToOverviewBtn.addEventListener('click', () => {
+    setReportersOverviewMode();
+    renderReportersTable();
+  });
+
+  backToSendersOverviewBtn.addEventListener('click', () => {
+    setSendersOverviewMode();
+    renderSendersTable();
+  });
+
+  repPrevBtn.addEventListener('click', () => {
+    if (reporterPage > 0) {
+      reporterPage--;
+      renderTopReportersTable(currentRecords);
+    }
+  });
+
+  repNextBtn.addEventListener('click', () => {
+    reporterPage++;
+    renderTopReportersTable(currentRecords);
+  });
+
+  sndPrevBtn.addEventListener('click', () => {
+    if (senderPage > 0) {
+      senderPage--;
+      renderTopSendersTable(currentRecords);
+    }
+  });
+
+  sndNextBtn.addEventListener('click', () => {
+    senderPage++;
+    renderTopSendersTable(currentRecords);
+  });
 
   aboutTabs.addEventListener('click', (e) => {
     const btn = e.target.closest('.about-tab');
@@ -94,19 +174,34 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   reporterTabs.addEventListener('click', (e) => {
-    const btn = e.target.closest('.top5-tab');
+    const btn = e.target.closest('.top-list-tab');
     if (!btn) return;
     activeReporterTab = btn.dataset.tab;
-    reporterTabs.querySelectorAll('.top5-tab').forEach(b => b.classList.toggle('active', b === btn));
+    reporterPage = 0;
+    reporterTabs.querySelectorAll('.top-list-tab').forEach(b => b.classList.toggle('active', b === btn));
     renderTopReportersTable(currentRecords);
   });
 
   senderTabs.addEventListener('click', (e) => {
-    const btn = e.target.closest('.top5-tab');
+    const btn = e.target.closest('.top-list-tab');
     if (!btn) return;
     activeSenderTab = btn.dataset.tab;
-    senderTabs.querySelectorAll('.top5-tab').forEach(b => b.classList.toggle('active', b === btn));
+    senderPage = 0;
+    senderTabs.querySelectorAll('.top-list-tab').forEach(b => b.classList.toggle('active', b === btn));
     renderTopSendersTable(currentRecords);
+  });
+
+  reportersFilterInput.addEventListener('input', () => renderReportersTable());
+  reportersOnlyFailCheckbox.addEventListener('change', () => renderReportersTable());
+  sendersFilterInput.addEventListener('input', () => renderSendersTable());
+  sendersOnlyFailCheckbox.addEventListener('change', () => renderSendersTable());
+
+  exportReportersCsvBtn.addEventListener('click', () => {
+    downloadCsv(lastExportedReportersCsv.filename, lastExportedReportersCsv.headers, lastExportedReportersCsv.rows);
+  });
+
+  exportSendersCsvBtn.addEventListener('click', () => {
+    downloadCsv(lastExportedSendersCsv.filename, lastExportedSendersCsv.headers, lastExportedSendersCsv.rows);
   });
 
   window.addEventListener('resize', () => {
@@ -131,15 +226,29 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function getPercentBadgeClass(pct) {
-    if (pct >= 99) return 'pass';
+    if (pct >= 98) return 'pass';
     if (pct >= 90) return 'warn';
     return 'fail';
   }
 
   function getTileClass(pct) {
-    if (pct >= 99) return 'pass-tile';
+    if (pct >= 98) return 'pass-tile';
     if (pct >= 90) return 'warn-tile';
     return 'fail-tile';
+  }
+
+  function formatSpfCell(messages, spfAuthFail, spfAlignFail) {
+    if (!messages) return '0% auth / 0% align';
+    const authPct = (((messages - spfAuthFail) / messages) * 100).toFixed(0);
+    const alignPct = (((messages - spfAlignFail) / messages) * 100).toFixed(0);
+    return `${authPct}% auth / ${alignPct}% align`;
+  }
+
+  function formatDkimCell(messages, dkimAuthFail, dkimAlignFail) {
+    if (!messages) return '0% auth / 0% align';
+    const authPct = (((messages - dkimAuthFail) / messages) * 100).toFixed(0);
+    const alignPct = (((messages - dkimAlignFail) / messages) * 100).toFixed(0);
+    return `${authPct}% auth / ${alignPct}% align`;
   }
 
   function formatIpLink(ip) {
@@ -176,6 +285,65 @@ document.addEventListener('DOMContentLoaded', () => {
       return 0;
     }
     return ipA.localeCompare(ipB);
+  }
+
+  function compareValues(a, b, key, dir = 'desc') {
+    const mult = dir === 'asc' ? 1 : -1;
+    const valA = a[key];
+    const valB = b[key];
+
+    if (key === 'sourceIp') {
+      return compareIPs(String(valA || ''), String(valB || '')) * mult;
+    }
+    if (typeof valA === 'number' && typeof valB === 'number') {
+      if (valA !== valB) return (valA - valB) * mult;
+      return 0;
+    }
+    return String(valA || '').localeCompare(String(valB || '')) * mult;
+  }
+
+  function escapeCsvField(val) {
+    const str = val === null || val === undefined ? '' : String(val);
+    const safe = /^[=+\-@]/.test(str) ? `'${str}` : str;
+    if (/[",\n\r;]/.test(safe)) {
+      return `"${safe.replace(/"/g, '""')}"`;
+    }
+    return safe;
+  }
+
+  function downloadCsv(filename, headers, rows) {
+    const lines = [
+      headers.map(escapeCsvField).join(','),
+      ...rows.map(r => r.map(escapeCsvField).join(','))
+    ];
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function renderSortableHeaderRow(columns, activeKey, activeDir, onSort) {
+    const tr = document.createElement('tr');
+    columns.forEach(col => {
+      const th = document.createElement('th');
+      if (col.sortable && col.key) {
+        th.className = 'sortable-th';
+        const isActive = activeKey === col.key;
+        const arrow = isActive ? (activeDir === 'asc' ? '▲' : '▼') : '⇅';
+        th.innerHTML = `${col.label}<span class="sort-indicator">${arrow}</span>`;
+        th.title = `Sort by ${col.label}`;
+        th.addEventListener('click', () => onSort(col.key));
+      } else {
+        th.textContent = col.label;
+      }
+      tr.appendChild(th);
+    });
+    return tr;
   }
 
   function parseRecordNode(record, orgName = 'Unknown Reporter', dayKey = null) {
@@ -285,13 +453,13 @@ document.addEventListener('DOMContentLoaded', () => {
   function sortGroupedRows(rows, activeTab) {
     if (activeTab === 'low_pct') {
       return rows
-        .filter(r => r.messages >= 10 && r.passPct < 99)
-        .sort((a, b) => a.passPct - b.passPct || b.failed - a.failed);
+        .filter(r => r.messages >= 10 && r.passPct < 98)
+        .sort((a, b) => a.passPct - b.passPct || b.failed - a.failed || b.messages - a.messages);
     }
     if (activeTab === 'volume') {
       return rows
         .filter(r => r.messages > 0)
-        .sort((a, b) => b.messages - a.messages);
+        .sort((a, b) => b.messages - a.messages || b.failed - a.failed);
     }
     const fieldMap = {
       failed: 'failed',
@@ -303,13 +471,37 @@ document.addEventListener('DOMContentLoaded', () => {
     const field = fieldMap[activeTab] || 'failed';
     return rows
       .filter(r => r[field] > 0)
-      .sort((a, b) => b[field] - a[field] || a.passPct - b.passPct);
+      .sort((a, b) => {
+        if (b[field] !== a[field]) return b[field] - a[field];
+        const rateA = a.messages > 0 ? a[field] / a.messages : 0;
+        const rateB = b.messages > 0 ? b[field] / b.messages : 0;
+        if (rateB !== rateA) return rateB - rateA;
+        return b.messages - a.messages;
+      });
+  }
+
+  function updatePagerUI(prevBtn, nextBtn, rangeEl, totalItems, pageIdx) {
+    if (totalItems === 0) {
+      rangeEl.textContent = '0–0 of 0';
+      prevBtn.disabled = true;
+      nextBtn.disabled = true;
+      return 0;
+    }
+    const maxPage = Math.max(0, Math.ceil(totalItems / PAGE_SIZE) - 1);
+    const safePage = Math.min(Math.max(0, pageIdx), maxPage);
+    const start = safePage * PAGE_SIZE + 1;
+    const end = Math.min(totalItems, (safePage + 1) * PAGE_SIZE);
+    rangeEl.textContent = `${start}–${end} of ${totalItems}`;
+    prevBtn.disabled = safePage <= 0;
+    nextBtn.disabled = safePage >= maxPage;
+    return safePage;
   }
 
   function openReporterDrilldown(orgName) {
     const data = directoryCache[orgName];
     if (!data) return;
-    renderDetailTable(data.records, data.orgName, data.domain, true);
+    setReportersDetailMode(data.records, data.orgName, data.domain);
+    renderReportersTable();
     reportersDetails.classList.remove('hidden');
     reportersDetails.open = true;
     reportersDetails.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -349,18 +541,20 @@ document.addEventListener('DOMContentLoaded', () => {
       passPct: g.messages > 0 ? (g.passed / g.messages) * 100 : 0
     }));
 
-    const top5 = sortGroupedRows(rows, activeReporterTab).slice(0, 5);
-    topReportersBody.innerHTML = '';
+    const sorted = sortGroupedRows(rows, activeReporterTab);
+    reporterPage = updatePagerUI(repPrevBtn, repNextBtn, repPageRange, sorted.length, reporterPage);
+    const pageRows = sorted.slice(reporterPage * PAGE_SIZE, reporterPage * PAGE_SIZE + PAGE_SIZE);
 
-    if (top5.length === 0) {
-      topReportersBody.innerHTML = `<tr><td colspan="5" style="color:#64748b;">No matching reporters for this tab.</td></tr>`;
+    topReportersBody.innerHTML = '';
+    if (pageRows.length === 0) {
+      topReportersBody.innerHTML = `<tr><td colspan="6" style="color:#64748b;">No matching reporters for this tab.</td></tr>`;
       return;
     }
 
-    top5.forEach(item => {
+    pageRows.forEach(item => {
       const badgeCls = getPercentBadgeClass(item.passPct);
-      const spfAlignOk = item.messages > 0 ? (((item.messages - item.spfAlignFail) / item.messages) * 100).toFixed(0) : '0';
-      const dkimAlignOk = item.messages > 0 ? (((item.messages - item.dkimAlignFail) / item.messages) * 100).toFixed(0) : '0';
+      const spfText = formatSpfCell(item.messages, item.spfAuthFail, item.spfAlignFail);
+      const dkimText = formatDkimCell(item.messages, item.dkimAuthFail, item.dkimAlignFail);
 
       const tr = document.createElement('tr');
       const canDrilldown = Boolean(directoryCache[item.orgName]);
@@ -374,7 +568,8 @@ document.addEventListener('DOMContentLoaded', () => {
         <td><strong>${item.messages}</strong></td>
         <td>${item.failed}</td>
         <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
-        <td class="mono">SPF ${spfAlignOk}% / DKIM ${dkimAlignOk}%</td>
+        <td class="metric-plain">${spfText}</td>
+        <td class="metric-plain">${dkimText}</td>
       `;
       topReportersBody.appendChild(tr);
     });
@@ -415,25 +610,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
     return Array.from(grouped.values()).map(g => ({
       ...g,
-      passPct: g.messages > 0 ? (g.passed / g.messages) * 100 : 0
+      passPct: g.messages > 0 ? (g.passed / g.messages) * 100 : 0,
+      spfText: formatSpfCell(g.messages, g.spfAuthFail, g.spfAlignFail),
+      dkimText: formatDkimCell(g.messages, g.dkimAuthFail, g.dkimAlignFail)
     }));
   }
 
   function renderTopSendersTable(records) {
     const rows = groupSenders(records);
-    const top5 = sortGroupedRows(rows, activeSenderTab).slice(0, 5);
-    topSendersBody.innerHTML = '';
+    const sorted = sortGroupedRows(rows, activeSenderTab);
+    senderPage = updatePagerUI(sndPrevBtn, sndNextBtn, sndPageRange, sorted.length, senderPage);
+    const pageRows = sorted.slice(senderPage * PAGE_SIZE, senderPage * PAGE_SIZE + PAGE_SIZE);
 
-    if (top5.length === 0) {
-      topSendersBody.innerHTML = `<tr><td colspan="6" style="color:#64748b;">No matching senders for this tab.</td></tr>`;
+    topSendersBody.innerHTML = '';
+    if (pageRows.length === 0) {
+      topSendersBody.innerHTML = `<tr><td colspan="7" style="color:#64748b;">No matching senders for this tab.</td></tr>`;
       return;
     }
 
-    top5.forEach(item => {
+    pageRows.forEach(item => {
       const badgeCls = getPercentBadgeClass(item.passPct);
-      const spfAlignOk = item.messages > 0 ? (((item.messages - item.spfAlignFail) / item.messages) * 100).toFixed(0) : '0';
-      const dkimAlignOk = item.messages > 0 ? (((item.messages - item.dkimAlignFail) / item.messages) * 100).toFixed(0) : '0';
-
       const tr = document.createElement('tr');
       tr.innerHTML = `
         <td class="mono"><strong>${formatIpLink(item.sourceIp)}</strong></td>
@@ -441,96 +637,416 @@ document.addEventListener('DOMContentLoaded', () => {
         <td><strong>${item.messages}</strong></td>
         <td>${item.failed}</td>
         <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
-        <td class="mono">SPF ${spfAlignOk}% / DKIM ${dkimAlignOk}%</td>
+        <td class="metric-plain">${item.spfText}</td>
+        <td class="metric-plain">${item.dkimText}</td>
       `;
       topSendersBody.appendChild(tr);
     });
   }
 
-  function renderSenderDetail(senderRow) {
-    senderDetailNav.classList.remove('hidden');
-    senderDetailTitle.textContent = `Sender: ${senderRow.sourceIp} (${senderRow.headerFrom})`;
-
-    const byReporter = new Map();
-    senderRow.records.forEach(rec => {
-      const org = rec.orgName || 'Unknown Reporter';
-      if (!byReporter.has(org)) {
-        byReporter.set(org, { orgName: org, messages: 0, passed: 0, dispositions: new Set() });
-      }
-      const entry = byReporter.get(org);
-      const c = rec.count || 0;
-      entry.messages += c;
-      if (rec.dmarcPassed === 'pass') entry.passed += c;
-      if (rec.disposition) entry.dispositions.add(rec.disposition);
-    });
-
-    sendersHeaderRow.innerHTML = `
-      <th>Reporter (Org)</th>
-      <th>Messages</th>
-      <th>Pass %</th>
-      <th>Dispositions</th>
-    `;
-    sendersBody.innerHTML = '';
-
-    Array.from(byReporter.values())
-      .sort((a, b) => b.messages - a.messages)
-      .forEach(entry => {
-        const pct = entry.messages > 0 ? (entry.passed / entry.messages) * 100 : 0;
-        const badgeCls = getPercentBadgeClass(pct);
-        const dispBadges = Array.from(entry.dispositions).map(d => createBadge(d)).join(' ');
-
-        const tr = document.createElement('tr');
-        tr.innerHTML = `
-          <td><strong>${entry.orgName}</strong></td>
-          <td><strong>${entry.messages}</strong></td>
-          <td><span class="badge ${badgeCls}">${pct.toFixed(1)}%</span></td>
-          <td>${dispBadges || '–'}</td>
-        `;
-        sendersBody.appendChild(tr);
-      });
+  function setReportersOverviewMode() {
+    reportersTableState.mode = 'overview';
+    reportersTableState.orgName = null;
+    reportersTableState.domain = '';
+    reportersTableState.records = [];
+    reportersTableState.sortKey = 'totalMessages';
+    reportersTableState.sortDir = 'desc';
+    detailNav.classList.add('hidden');
   }
 
-  function renderSendersOverviewTable(records) {
-    senderDetailNav.classList.add('hidden');
-    sendersHeaderRow.innerHTML = `
-      <th>Source IP</th>
-      <th>Header From</th>
-      <th>Messages</th>
-      <th>Failed</th>
-      <th>Pass %</th>
-      <th>SPF / DKIM Align</th>
-    `;
-    sendersBody.innerHTML = '';
+  function setReportersDetailMode(records, orgName, domain) {
+    reportersTableState.mode = 'detail';
+    reportersTableState.orgName = orgName;
+    reportersTableState.domain = domain;
+    reportersTableState.records = records;
+    reportersTableState.sortKey = 'count';
+    reportersTableState.sortDir = 'desc';
+    detailNav.classList.remove('hidden');
+    detailTitle.textContent = `Details for: ${orgName} (${domain || 'Domain'})`;
+  }
 
-    const rows = groupSenders(records).sort((a, b) => b.messages - a.messages || compareIPs(a.sourceIp, b.sourceIp));
+  function renderReportersTable() {
+    const query = (reportersFilterInput.value || '').trim().toLowerCase();
+    const onlyFail = reportersOnlyFailCheckbox.checked;
 
-    if (rows.length === 0) {
-      sendersBody.innerHTML = `<tr><td colspan="6" style="color:#64748b;">No sender records available.</td></tr>`;
-      return;
-    }
+    if (reportersTableState.mode === 'overview') {
+      detailNav.classList.add('hidden');
+      const totalGlobalMessages = Object.values(directoryCache).reduce((sum, d) => sum + d.totalMessages, 0);
 
-    rows.forEach(item => {
-      const badgeCls = getPercentBadgeClass(item.passPct);
-      const spfAlignOk = item.messages > 0 ? (((item.messages - item.spfAlignFail) / item.messages) * 100).toFixed(0) : '0';
-      const dkimAlignOk = item.messages > 0 ? (((item.messages - item.dkimAlignFail) / item.messages) * 100).toFixed(0) : '0';
-
-      const tr = document.createElement('tr');
-      tr.className = 'clickable-row';
-      tr.title = 'Click to see reporters for this sender';
-      tr.innerHTML = `
-        <td class="mono"><strong>${formatIpLink(item.sourceIp)}</strong></td>
-        <td class="mono">${item.headerFrom}</td>
-        <td><strong>${item.messages}</strong></td>
-        <td>${item.failed}</td>
-        <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
-        <td class="mono">SPF ${spfAlignOk}% / DKIM ${dkimAlignOk}%</td>
-      `;
-      tr.addEventListener('click', (e) => {
-        if (e.target.closest('a.ip-link')) return;
-        renderSenderDetail(item);
+      let rows = Object.keys(directoryCache).map(org => {
+        const data = directoryCache[org];
+        const share = totalGlobalMessages > 0 ? (data.totalMessages / totalGlobalMessages) * 100 : 0;
+        const passPct = data.totalMessages > 0 ? (data.passMessages / data.totalMessages) * 100 : 0;
+        const failed = Math.max(0, data.totalMessages - data.passMessages);
+        return {
+          orgName: org,
+          fileCount: data.fileCount,
+          totalMessages: data.totalMessages,
+          failed,
+          share,
+          passPct,
+          data
+        };
       });
-      sendersBody.appendChild(tr);
-    });
+
+      if (onlyFail) {
+        rows = rows.filter(r => r.failed > 0 || r.passPct < 100);
+      }
+      if (query) {
+        rows = rows.filter(r =>
+          r.orgName.toLowerCase().includes(query) ||
+          (r.data.domain || '').toLowerCase().includes(query)
+        );
+      }
+
+      rows.sort((a, b) => compareValues(a, b, reportersTableState.sortKey, reportersTableState.sortDir));
+
+      const cols = [
+        { label: 'Reporter (Org)', key: 'orgName', sortable: true },
+        { label: 'Reports', key: 'fileCount', sortable: true },
+        { label: 'Total Messages', key: 'totalMessages', sortable: true },
+        { label: 'Volume Share', key: 'share', sortable: true },
+        { label: 'DMARC Pass %', key: 'passPct', sortable: true }
+      ];
+
+      tableHeaderRow.replaceWith(renderSortableHeaderRow(cols, reportersTableState.sortKey, reportersTableState.sortDir, (key) => {
+        if (reportersTableState.sortKey === key) {
+          reportersTableState.sortDir = reportersTableState.sortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+          reportersTableState.sortKey = key;
+          reportersTableState.sortDir = key === 'orgName' ? 'asc' : 'desc';
+        }
+        renderReportersTable();
+      }));
+      // Re-bind reference to current header row inside table
+      const currentHead = document.querySelector('#resultTable thead');
+      const freshTr = currentHead.querySelector('tr');
+      tableHeaderRow.id = 'tableHeaderRow';
+
+      tableBody.innerHTML = '';
+      if (rows.length === 0) {
+        tableBody.innerHTML = `<tr><td colspan="5" style="color:#64748b;">No matching reporters.</td></tr>`;
+      } else {
+        rows.forEach(item => {
+          const passBadgeClass = getPercentBadgeClass(item.passPct);
+          const tr = document.createElement('tr');
+          tr.className = 'clickable-row';
+          tr.innerHTML = `
+            <td><strong>${item.orgName}</strong></td>
+            <td>${item.fileCount}</td>
+            <td><strong>${item.totalMessages}</strong></td>
+            <td>${item.share.toFixed(1)}%</td>
+            <td><span class="badge ${passBadgeClass}">${item.passPct.toFixed(1)}%</span></td>
+          `;
+          tr.addEventListener('click', () => {
+            setReportersDetailMode(item.data.records, item.data.orgName, item.data.domain);
+            renderReportersTable();
+          });
+          tableBody.appendChild(tr);
+        });
+      }
+
+      reportersRowCount.textContent = `${rows.length} row${rows.length === 1 ? '' : 's'}`;
+      lastExportedReportersCsv = {
+        filename: 'dmarcpeel-reporters-overview.csv',
+        headers: ['Reporter (Org)', 'Reports', 'Total Messages', 'Volume Share %', 'DMARC Pass %'],
+        rows: rows.map(r => [r.orgName, r.fileCount, r.totalMessages, r.share.toFixed(1), r.passPct.toFixed(1)])
+      };
+      // Keep freshTr in scope cleanly
+      void freshTr;
+    } else {
+      detailNav.classList.remove('hidden');
+      let rows = aggregateRecords(reportersTableState.records);
+
+      if (onlyFail) {
+        rows = rows.filter(r =>
+          r.dmarcPassed !== 'pass' ||
+          r.rawSpfResult !== 'pass' ||
+          r.spfAligned !== 'pass' ||
+          r.rawDkimResult !== 'pass' ||
+          r.dkimAligned !== 'pass'
+        );
+      }
+      if (query) {
+        rows = rows.filter(r =>
+          r.sourceIp.toLowerCase().includes(query) ||
+          r.headerFrom.toLowerCase().includes(query) ||
+          r.disposition.toLowerCase().includes(query) ||
+          r.dmarcPassed.toLowerCase().includes(query) ||
+          r.rawSpfResult.toLowerCase().includes(query) ||
+          r.spfAligned.toLowerCase().includes(query) ||
+          r.rawDkimResult.toLowerCase().includes(query) ||
+          r.dkimAligned.toLowerCase().includes(query)
+        );
+      }
+
+      rows.sort((a, b) => compareValues(a, b, reportersTableState.sortKey, reportersTableState.sortDir));
+
+      const cols = [
+        { label: 'Source IP', key: 'sourceIp', sortable: true },
+        { label: 'Count', key: 'count', sortable: true },
+        { label: 'Header From', key: 'headerFrom', sortable: true },
+        { label: 'Disposition', key: 'disposition', sortable: true },
+        { label: 'DMARC', key: 'dmarcPassed', sortable: true },
+        { label: 'SPF', key: 'rawSpfResult', sortable: true },
+        { label: 'SPF Alignment', key: 'spfAligned', sortable: true },
+        { label: 'DKIM', key: 'rawDkimResult', sortable: true },
+        { label: 'DKIM Alignment', key: 'dkimAligned', sortable: true }
+      ];
+
+      const thead = document.querySelector('#resultTable thead');
+      thead.innerHTML = '';
+      const newTr = renderSortableHeaderRow(cols, reportersTableState.sortKey, reportersTableState.sortDir, (key) => {
+        if (reportersTableState.sortKey === key) {
+          reportersTableState.sortDir = reportersTableState.sortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+          reportersTableState.sortKey = key;
+          reportersTableState.sortDir = (key === 'sourceIp' || key === 'headerFrom') ? 'asc' : 'desc';
+        }
+        renderReportersTable();
+      });
+      newTr.id = 'tableHeaderRow';
+      thead.appendChild(newTr);
+
+      tableBody.innerHTML = '';
+      if (rows.length === 0) {
+        tableBody.innerHTML = `<tr><td colspan="9" style="color:#64748b;">No matching records.</td></tr>`;
+      } else {
+        rows.forEach(rec => {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td class="mono"><strong>${formatIpLink(rec.sourceIp)}</strong></td>
+            <td><strong>${rec.count}</strong></td>
+            <td class="mono">${rec.headerFrom}</td>
+            <td>${createBadge(rec.disposition)}</td>
+            <td>${createBadge(rec.dmarcPassed)}</td>
+            <td>${createBadge(rec.rawSpfResult)}</td>
+            <td>${createBadge(rec.spfAligned)}</td>
+            <td>${createBadge(rec.rawDkimResult)}</td>
+            <td>${createBadge(rec.dkimAligned)}</td>
+          `;
+          tableBody.appendChild(tr);
+        });
+      }
+
+      reportersRowCount.textContent = `${rows.length} row${rows.length === 1 ? '' : 's'}`;
+      const slugOrg = (reportersTableState.orgName || 'reporter').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      lastExportedReportersCsv = {
+        filename: `dmarcpeel-${slugOrg}.csv`,
+        headers: ['Reporter', 'Source IP', 'Count', 'Header From', 'Disposition', 'DMARC', 'SPF Auth', 'SPF Align', 'DKIM Auth', 'DKIM Align'],
+        rows: rows.map(r => [
+          reportersTableState.orgName || '',
+          r.sourceIp,
+          r.count,
+          r.headerFrom,
+          r.disposition,
+          r.dmarcPassed,
+          r.rawSpfResult,
+          r.spfAligned,
+          r.rawDkimResult,
+          r.dkimAligned
+        ])
+      };
+    }
+  }
+
+  function setSendersOverviewMode() {
+    sendersTableState.mode = 'overview';
+    sendersTableState.senderRow = null;
+    sendersTableState.sortKey = 'messages';
+    sendersTableState.sortDir = 'desc';
+    senderDetailNav.classList.add('hidden');
+  }
+
+  function setSendersDetailMode(senderRow) {
+    sendersTableState.mode = 'detail';
+    sendersTableState.senderRow = senderRow;
+    sendersTableState.sortKey = 'messages';
+    sendersTableState.sortDir = 'desc';
+    senderDetailNav.classList.remove('hidden');
+    senderDetailTitle.textContent = `Sender: ${senderRow.sourceIp} (${senderRow.headerFrom})`;
+  }
+
+  function renderSendersTable() {
+    const query = (sendersFilterInput.value || '').trim().toLowerCase();
+    const onlyFail = sendersOnlyFailCheckbox.checked;
+
+    if (sendersTableState.mode === 'overview') {
+      senderDetailNav.classList.add('hidden');
+      let rows = groupSenders(currentRecords);
+
+      if (onlyFail) {
+        rows = rows.filter(r => r.failed > 0 || r.passPct < 100);
+      }
+      if (query) {
+        rows = rows.filter(r =>
+          r.sourceIp.toLowerCase().includes(query) ||
+          r.headerFrom.toLowerCase().includes(query) ||
+          r.spfText.toLowerCase().includes(query) ||
+          r.dkimText.toLowerCase().includes(query)
+        );
+      }
+
+      rows.sort((a, b) => compareValues(a, b, sendersTableState.sortKey, sendersTableState.sortDir));
+
+      const cols = [
+        { label: 'Source IP', key: 'sourceIp', sortable: true },
+        { label: 'Header From', key: 'headerFrom', sortable: true },
+        { label: 'Messages', key: 'messages', sortable: true },
+        { label: 'Failed', key: 'failed', sortable: true },
+        { label: 'Pass %', key: 'passPct', sortable: true },
+        { label: 'SPF', key: 'spfText', sortable: true },
+        { label: 'DKIM', key: 'dkimText', sortable: true }
+      ];
+
+      const thead = document.querySelector('#sendersTable thead');
+      thead.innerHTML = '';
+      const newTr = renderSortableHeaderRow(cols, sendersTableState.sortKey, sendersTableState.sortDir, (key) => {
+        if (sendersTableState.sortKey === key) {
+          sendersTableState.sortDir = sendersTableState.sortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+          sendersTableState.sortKey = key;
+          sendersTableState.sortDir = (key === 'sourceIp' || key === 'headerFrom') ? 'asc' : 'desc';
+        }
+        renderSendersTable();
+      });
+      newTr.id = 'sendersHeaderRow';
+      thead.appendChild(newTr);
+
+      sendersBody.innerHTML = '';
+      if (rows.length === 0) {
+        sendersBody.innerHTML = `<tr><td colspan="7" style="color:#64748b;">No matching senders.</td></tr>`;
+      } else {
+        rows.forEach(item => {
+          const badgeCls = getPercentBadgeClass(item.passPct);
+          const tr = document.createElement('tr');
+          tr.className = 'clickable-row';
+          tr.title = 'Click to see reporters for this sender';
+          tr.innerHTML = `
+            <td class="mono"><strong>${formatIpLink(item.sourceIp)}</strong></td>
+            <td class="mono">${item.headerFrom}</td>
+            <td><strong>${item.messages}</strong></td>
+            <td>${item.failed}</td>
+            <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
+            <td class="metric-plain">${item.spfText}</td>
+            <td class="metric-plain">${item.dkimText}</td>
+          `;
+          tr.addEventListener('click', (e) => {
+            if (e.target.closest('a.ip-link')) return;
+            setSendersDetailMode(item);
+            renderSendersTable();
+          });
+          sendersBody.appendChild(tr);
+        });
+      }
+
+      sendersRowCount.textContent = `${rows.length} row${rows.length === 1 ? '' : 's'}`;
+      lastExportedSendersCsv = {
+        filename: 'dmarcpeel-senders.csv',
+        headers: ['Source IP', 'Header From', 'Messages', 'Failed', 'Pass %', 'SPF', 'DKIM'],
+        rows: rows.map(r => [r.sourceIp, r.headerFrom, r.messages, r.failed, r.passPct.toFixed(1), r.spfText, r.dkimText])
+      };
+    } else {
+      senderDetailNav.classList.remove('hidden');
+      const senderRow = sendersTableState.senderRow;
+      const byReporter = new Map();
+
+      (senderRow ? senderRow.records : []).forEach(rec => {
+        const org = rec.orgName || 'Unknown Reporter';
+        if (!byReporter.has(org)) {
+          byReporter.set(org, {
+            orgName: org,
+            messages: 0,
+            passed: 0,
+            failed: 0,
+            dispositions: new Set()
+          });
+        }
+        const entry = byReporter.get(org);
+        const c = rec.count || 0;
+        entry.messages += c;
+        if (rec.dmarcPassed === 'pass') entry.passed += c;
+        else entry.failed += c;
+        if (rec.disposition) entry.dispositions.add(rec.disposition);
+      });
+
+      let rows = Array.from(byReporter.values()).map(entry => {
+        const dispList = Array.from(entry.dispositions);
+        return {
+          orgName: entry.orgName,
+          messages: entry.messages,
+          failed: entry.failed,
+          passPct: entry.messages > 0 ? (entry.passed / entry.messages) * 100 : 0,
+          dispText: dispList.join(', ') || '–',
+          dispBadges: dispList.map(d => createBadge(d)).join(' ') || '–'
+        };
+      });
+
+      if (onlyFail) {
+        rows = rows.filter(r => r.failed > 0 || r.passPct < 100);
+      }
+      if (query) {
+        rows = rows.filter(r =>
+          r.orgName.toLowerCase().includes(query) ||
+          r.dispText.toLowerCase().includes(query)
+        );
+      }
+
+      rows.sort((a, b) => compareValues(a, b, sendersTableState.sortKey, sendersTableState.sortDir));
+
+      const cols = [
+        { label: 'Reporter (Org)', key: 'orgName', sortable: true },
+        { label: 'Messages', key: 'messages', sortable: true },
+        { label: 'Pass %', key: 'passPct', sortable: true },
+        { label: 'Dispositions', key: 'dispText', sortable: true }
+      ];
+
+      const thead = document.querySelector('#sendersTable thead');
+      thead.innerHTML = '';
+      const newTr = renderSortableHeaderRow(cols, sendersTableState.sortKey, sendersTableState.sortDir, (key) => {
+        if (sendersTableState.sortKey === key) {
+          sendersTableState.sortDir = sendersTableState.sortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+          sendersTableState.sortKey = key;
+          sendersTableState.sortDir = key === 'orgName' ? 'asc' : 'desc';
+        }
+        renderSendersTable();
+      });
+      newTr.id = 'sendersHeaderRow';
+      thead.appendChild(newTr);
+
+      sendersBody.innerHTML = '';
+      if (rows.length === 0) {
+        sendersBody.innerHTML = `<tr><td colspan="4" style="color:#64748b;">No matching reporters for this sender.</td></tr>`;
+      } else {
+        rows.forEach(entry => {
+          const badgeCls = getPercentBadgeClass(entry.passPct);
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td><strong>${entry.orgName}</strong></td>
+            <td><strong>${entry.messages}</strong></td>
+            <td><span class="badge ${badgeCls}">${entry.passPct.toFixed(1)}%</span></td>
+            <td>${entry.dispBadges}</td>
+          `;
+          sendersBody.appendChild(tr);
+        });
+      }
+
+      sendersRowCount.textContent = `${rows.length} row${rows.length === 1 ? '' : 's'}`;
+      const slugIp = (senderRow ? senderRow.sourceIp : 'sender').replace(/[^a-zA-Z0-9.-]+/g, '_');
+      lastExportedSendersCsv = {
+        filename: `dmarcpeel-sender-${slugIp}.csv`,
+        headers: ['Source IP', 'Header From', 'Reporter (Org)', 'Messages', 'Pass %', 'Dispositions'],
+        rows: rows.map(r => [
+          senderRow ? senderRow.sourceIp : '',
+          senderRow ? senderRow.headerFrom : '',
+          r.orgName,
+          r.messages,
+          r.passPct.toFixed(1),
+          r.dispText
+        ])
+      };
+    }
   }
 
   function renderDailyOverview(dailyMap) {
@@ -559,7 +1075,7 @@ document.addEventListener('DOMContentLoaded', () => {
       `;
     }).join('');
 
-    const containerWidth = dailyInlineSection.clientWidth || Math.min(window.innerWidth - 32, 1280);
+    const containerWidth = dailyInlineSection.clientWidth || Math.min(window.innerWidth - 32, 1320);
     const tileFullWidth = 88 + 8;
     const tilesPerRow = Math.max(1, Math.floor((containerWidth - 48) / tileFullWidth));
     const maxInlineTiles = tilesPerRow * 3;
@@ -780,45 +1296,13 @@ document.addEventListener('DOMContentLoaded', () => {
     throw new Error(formatDiagMessage(res.reason, res.meta));
   }
 
-  function renderDetailTable(records, orgName, domain, showBackNav = true) {
-    if (showBackNav) {
-      detailNav.classList.remove('hidden');
-      detailTitle.textContent = `Details for: ${orgName} (${domain || 'Domain'})`;
-    } else {
-      detailNav.classList.add('hidden');
-    }
-
-    const aggregated = aggregateRecords(records);
-    const sortedRecords = [...aggregated].sort((a, b) => compareIPs(a.sourceIp, b.sourceIp));
-
-    tableHeaderRow.innerHTML = `
-      <th>Source IP</th>
-      <th>Count</th>
-      <th>Header From</th>
-      <th>Disposition</th>
-      <th>DMARC</th>
-      <th>SPF</th>
-      <th>SPF Alignment</th>
-      <th>DKIM</th>
-      <th>DKIM Alignment</th>
-    `;
-    tableBody.innerHTML = '';
-
-    sortedRecords.forEach(rec => {
-      const tr = document.createElement('tr');
-      tr.innerHTML = `
-        <td class="mono"><strong>${formatIpLink(rec.sourceIp)}</strong></td>
-        <td><strong>${rec.count}</strong></td>
-        <td class="mono">${rec.headerFrom}</td>
-        <td>${createBadge(rec.disposition)}</td>
-        <td>${createBadge(rec.dmarcPassed)}</td>
-        <td>${createBadge(rec.rawSpfResult)}</td>
-        <td>${createBadge(rec.spfAligned)}</td>
-        <td>${createBadge(rec.rawDkimResult)}</td>
-        <td>${createBadge(rec.dkimAligned)}</td>
-      `;
-      tableBody.appendChild(tr);
-    });
+  function resetFilters() {
+    reportersFilterInput.value = '';
+    reportersOnlyFailCheckbox.checked = false;
+    sendersFilterInput.value = '';
+    sendersOnlyFailCheckbox.checked = false;
+    reporterPage = 0;
+    senderPage = 0;
   }
 
   singleFileInput.addEventListener('change', async (event) => {
@@ -831,6 +1315,7 @@ document.addEventListener('DOMContentLoaded', () => {
     dailyInlineSection.classList.add('hidden');
     dailyDetails.classList.add('hidden');
     sendersDetails.classList.add('hidden');
+    resetFilters();
 
     try {
       fileInfo.textContent = `Processing file: ${file.name}...`;
@@ -886,10 +1371,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const metrics = computeMetrics(records);
 
-      renderDetailTable(records, orgName, domain, false);
+      setReportersDetailMode(records, orgName, domain);
+      detailNav.classList.add('hidden');
+      setSendersOverviewMode();
+
+      renderReportersTable();
       renderTopReportersTable(records);
       renderTopSendersTable(records);
-      renderSendersOverviewTable(records);
+      renderSendersTable();
       renderDailyOverview(currentDailyMap);
 
       reportersDetails.classList.remove('hidden');
@@ -900,7 +1389,7 @@ document.addEventListener('DOMContentLoaded', () => {
       summarySection.innerHTML = `
         <div class="summary-item"><strong>Reporter / Domain</strong><span>${orgName}</span><div class="summary-sub">${domain} · ${metrics.total} msgs</div></div>
         <div class="summary-item"><strong>DMARC Pass</strong><span><span class="badge ${getPercentBadgeClass(metrics.dmarcPct)}">${metrics.dmarcPct.toFixed(1)}%</span></span><div class="summary-sub">${metrics.dispText}</div></div>
-        <div class="summary-item"><strong>SPF Auth / Align</strong><span>${metrics.spfAuthPct.toFixed(1)}% / ${metrics.spfAlignPct.toFixed(1)}%</span><div class="summary-sub">auth / aligned</div></div>
+        <div class="summary-item"><strong>SPF Auth / Align</strong><span>${metrics.spfAuthPct.toFixed(1)}% / ${metrics.spfAlignPct.toFixed(1)}%</span></div>
         <div class="summary-item"><strong>DKIM Auth / Align</strong><span>${metrics.dkimAuthPct.toFixed(1)}% / ${metrics.dkimAlignPct.toFixed(1)}%</span><div class="summary-sub">${beginDate} – ${endDate}</div></div>
       `;
       summarySection.classList.remove('hidden');
@@ -926,6 +1415,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     rawDetails.classList.add('hidden');
+    resetFilters();
     fileInfo.textContent = `Found ${files.length} files in directory. Processing...`;
 
     directoryCache = {};
@@ -990,10 +1480,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const metrics = computeMetrics(currentRecords);
-    renderOverviewTable();
+    setReportersOverviewMode();
+    setSendersOverviewMode();
+
+    renderReportersTable();
     renderTopReportersTable(currentRecords);
     renderTopSendersTable(currentRecords);
-    renderSendersOverviewTable(currentRecords);
+    renderSendersTable();
     renderDailyOverview(currentDailyMap);
 
     const rangeStr = (minTimestamp !== Infinity && maxTimestamp !== -Infinity)
@@ -1003,7 +1496,7 @@ document.addEventListener('DOMContentLoaded', () => {
     summarySection.innerHTML = `
       <div class="summary-item"><strong>Files / Messages</strong><span>${successfulFiles} ok · ${failedFiles.length} fail</span><div class="summary-sub">${metrics.total} msgs · ${Object.keys(directoryCache).length} reporters</div></div>
       <div class="summary-item"><strong>DMARC Pass</strong><span><span class="badge ${getPercentBadgeClass(metrics.dmarcPct)}">${metrics.dmarcPct.toFixed(1)}%</span></span><div class="summary-sub">${metrics.dispText}</div></div>
-      <div class="summary-item"><strong>SPF Auth / Align</strong><span>${metrics.spfAuthPct.toFixed(1)}% / ${metrics.spfAlignPct.toFixed(1)}%</span><div class="summary-sub">auth / aligned</div></div>
+      <div class="summary-item"><strong>SPF Auth / Align</strong><span>${metrics.spfAuthPct.toFixed(1)}% / ${metrics.spfAlignPct.toFixed(1)}%</span></div>
       <div class="summary-item"><strong>DKIM Auth / Align</strong><span>${metrics.dkimAuthPct.toFixed(1)}% / ${metrics.dkimAlignPct.toFixed(1)}%</span><div class="summary-sub">${rangeStr}</div></div>
     `;
     summarySection.classList.remove('hidden');
@@ -1033,41 +1526,4 @@ document.addEventListener('DOMContentLoaded', () => {
     fileInfo.textContent = `Directory analysis complete: ${successfulFiles} loaded, ${failedFiles.length} failed.`;
     dirInput.value = '';
   });
-
-  function renderOverviewTable() {
-    detailNav.classList.add('hidden');
-    tableHeaderRow.innerHTML = `
-      <th>Reporter (Org)</th>
-      <th>Reports</th>
-      <th>Total Messages</th>
-      <th>Volume Share</th>
-      <th>DMARC Pass %</th>
-    `;
-    tableBody.innerHTML = '';
-
-    const totalGlobalMessages = Object.values(directoryCache).reduce((sum, d) => sum + d.totalMessages, 0);
-
-    Object.keys(directoryCache).forEach(org => {
-      const data = directoryCache[org];
-      const share = totalGlobalMessages > 0 ? ((data.totalMessages / totalGlobalMessages) * 100).toFixed(1) : '0.0';
-      const passPercent = data.totalMessages > 0 ? (data.passMessages / data.totalMessages) * 100 : 0;
-      const passBadgeClass = getPercentBadgeClass(passPercent);
-
-      const tr = document.createElement('tr');
-      tr.className = 'clickable-row';
-      tr.innerHTML = `
-        <td><strong>${org}</strong></td>
-        <td>${data.fileCount}</td>
-        <td><strong>${data.totalMessages}</strong></td>
-        <td>${share}%</td>
-        <td><span class="badge ${passBadgeClass}">${passPercent.toFixed(1)}%</span></td>
-      `;
-
-      tr.addEventListener('click', () => {
-        renderDetailTable(data.records, data.orgName, data.domain, true);
-      });
-
-      tableBody.appendChild(tr);
-    });
-  }
 });
