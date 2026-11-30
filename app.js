@@ -3,9 +3,14 @@ document.addEventListener('DOMContentLoaded', () => {
   const singleFileInput = document.getElementById('singleFileInput');
   const openDirBtn = document.getElementById('openDirBtn');
   const dirInput = document.getElementById('dirInput');
+  const loadingStatus = document.getElementById('loadingStatus');
   const fileInfo = document.getElementById('fileInfo');
   const summarySection = document.getElementById('summarySection');
+  const top5Section = document.getElementById('top5Section');
+  const top5Tabs = document.getElementById('top5Tabs');
+  const top5Body = document.getElementById('top5Body');
   const warningsWrapper = document.getElementById('warningsWrapper');
+  const reportersDetails = document.getElementById('reportersDetails');
   const resultTable = document.getElementById('resultTable');
   const tableHeaderRow = document.getElementById('tableHeaderRow');
   const tableBody = document.getElementById('tableBody');
@@ -16,10 +21,43 @@ document.addEventListener('DOMContentLoaded', () => {
   const output = document.getElementById('output');
 
   let directoryCache = {};
+  let currentRecords = [];
+  let activeTop5Tab = 'failed';
+  let parserReady = false;
+
+  function markParserReady(msg) {
+    if (parserReady) return;
+    parserReady = true;
+    openFileBtn.disabled = false;
+    openDirBtn.disabled = false;
+    if (loadingStatus) {
+      loadingStatus.textContent = msg;
+      setTimeout(() => loadingStatus.classList.add('hidden'), 1000);
+    }
+  }
+
+  if (window.__msgreaderReady || window.MsgReader) {
+    markParserReady('MSG parser ready.');
+  } else {
+    window.addEventListener('msgreader:ready', () => markParserReady('MSG parser ready.'), { once: true });
+    setTimeout(() => {
+      if (!parserReady) {
+        markParserReady('MSG parser timeout; fallback extraction active.');
+      }
+    }, 3000);
+  }
 
   openFileBtn.addEventListener('click', () => singleFileInput.click());
   openDirBtn.addEventListener('click', () => dirInput.click());
   backToOverviewBtn.addEventListener('click', () => renderOverviewTable());
+
+  top5Tabs.addEventListener('click', (e) => {
+    const btn = e.target.closest('.top5-tab');
+    if (!btn) return;
+    activeTop5Tab = btn.dataset.tab;
+    top5Tabs.querySelectorAll('.top5-tab').forEach(b => b.classList.toggle('active', b === btn));
+    renderTop5Table(currentRecords);
+  });
 
   function getText(parent, tagName, fallback = '–') {
     if (!parent) return fallback;
@@ -34,6 +72,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (val === 'pass') cls = 'pass';
     else if (val === 'fail' || val === 'reject' || val === 'quarantine') cls = 'fail';
     return `<span class="badge ${cls}">${value}</span>`;
+  }
+
+  function getPercentBadgeClass(pct) {
+    if (pct >= 100) return 'pass';
+    if (pct >= 90) return 'warn';
+    return 'fail';
   }
 
   function formatUnixDate(unixStr) {
@@ -68,16 +112,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const sourceIp = getText(row, 'source_ip');
     const count = parseInt(getText(row, 'count', '0'), 10);
-    const disposition = getText(policyEval, 'disposition', 'none');
+    const disposition = getText(policyEval, 'disposition', 'none').toLowerCase();
 
-    const spfAligned = getText(policyEval, 'spf', 'fail');
-    const dkimAligned = getText(policyEval, 'dkim', 'fail');
+    const spfAligned = getText(policyEval, 'spf', 'fail').toLowerCase();
+    const dkimAligned = getText(policyEval, 'dkim', 'fail').toLowerCase();
     const dmarcPassed = (dkimAligned === 'pass' || spfAligned === 'pass') ? 'pass' : 'fail';
 
     const headerFrom = getText(identifiers, 'header_from');
 
     const spfNode = authResults ? authResults.getElementsByTagName('spf')[0] : null;
-    const rawSpfResult = getText(spfNode, 'result', 'none');
+    const rawSpfResult = getText(spfNode, 'result', 'none').toLowerCase();
 
     const dkimNodes = authResults ? Array.from(authResults.getElementsByTagName('dkim')) : [];
     let rawDkimResult = 'none';
@@ -122,6 +166,128 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     return Array.from(map.values());
+  }
+
+  function computeMetrics(records) {
+    let total = 0;
+    let dmarcPass = 0;
+    let spfAuthPass = 0;
+    let spfAlignPass = 0;
+    let dkimAuthPass = 0;
+    let dkimAlignPass = 0;
+    let dispNone = 0;
+    let dispQuarantine = 0;
+    let dispReject = 0;
+
+    records.forEach(r => {
+      const c = r.count || 0;
+      total += c;
+      if (r.dmarcPassed === 'pass') dmarcPass += c;
+      if (r.rawSpfResult === 'pass') spfAuthPass += c;
+      if (r.spfAligned === 'pass') spfAlignPass += c;
+      if (r.rawDkimResult === 'pass') dkimAuthPass += c;
+      if (r.dkimAligned === 'pass') dkimAlignPass += c;
+
+      if (r.disposition === 'reject') dispReject += c;
+      else if (r.disposition === 'quarantine') dispQuarantine += c;
+      else dispNone += c;
+    });
+
+    const pct = (part) => (total > 0 ? ((part / total) * 100).toFixed(1) : '0.0');
+
+    return {
+      total,
+      dmarcPct: parseFloat(pct(dmarcPass)),
+      spfAuthPct: parseFloat(pct(spfAuthPass)),
+      spfAlignPct: parseFloat(pct(spfAlignPass)),
+      dkimAuthPct: parseFloat(pct(dkimAuthPass)),
+      dkimAlignPct: parseFloat(pct(dkimAlignPass)),
+      dispText: `none ${pct(dispNone)}% · q ${pct(dispQuarantine)}% · r ${pct(dispReject)}%`
+    };
+  }
+
+  function renderTop5Table(records) {
+    const grouped = new Map();
+
+    records.forEach(r => {
+      const key = `${r.sourceIp}|${r.headerFrom}`;
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          sourceIp: r.sourceIp,
+          headerFrom: r.headerFrom,
+          messages: 0,
+          passed: 0,
+          failed: 0,
+          spfAuthFail: 0,
+          spfAlignFail: 0,
+          dkimAuthFail: 0,
+          dkimAlignFail: 0
+        });
+      }
+      const g = grouped.get(key);
+      const c = r.count || 0;
+      g.messages += c;
+      if (r.dmarcPassed === 'pass') g.passed += c;
+      else g.failed += c;
+
+      if (r.rawSpfResult !== 'pass') g.spfAuthFail += c;
+      if (r.spfAligned !== 'pass') g.spfAlignFail += c;
+      if (r.rawDkimResult !== 'pass') g.dkimAuthFail += c;
+      if (r.dkimAligned !== 'pass') g.dkimAlignFail += c;
+    });
+
+    const rows = Array.from(grouped.values()).map(g => ({
+      ...g,
+      passPct: g.messages > 0 ? (g.passed / g.messages) * 100 : 0
+    }));
+
+    let filtered = [];
+    if (activeTop5Tab === 'low_pct') {
+      filtered = rows
+        .filter(r => r.messages >= 10 && r.passPct < 100)
+        .sort((a, b) => a.passPct - b.passPct || b.failed - a.failed);
+    } else if (activeTop5Tab === 'volume') {
+      filtered = rows
+        .filter(r => r.messages > 0)
+        .sort((a, b) => b.messages - a.messages);
+    } else {
+      const fieldMap = {
+        failed: 'failed',
+        spf_auth: 'spfAuthFail',
+        spf_align: 'spfAlignFail',
+        dkim_auth: 'dkimAuthFail',
+        dkim_align: 'dkimAlignFail'
+      };
+      const field = fieldMap[activeTop5Tab] || 'failed';
+      filtered = rows
+        .filter(r => r[field] > 0)
+        .sort((a, b) => b[field] - a[field] || a.passPct - b.passPct);
+    }
+
+    const top5 = filtered.slice(0, 5);
+    top5Body.innerHTML = '';
+
+    if (top5.length === 0) {
+      top5Body.innerHTML = `<tr><td colspan="6" style="color:#64748b;">No matching records for this tab.</td></tr>`;
+      return;
+    }
+
+    top5.forEach(item => {
+      const badgeCls = getPercentBadgeClass(item.passPct);
+      const spfAlignOk = item.messages > 0 ? (((item.messages - item.spfAlignFail) / item.messages) * 100).toFixed(0) : '0';
+      const dkimAlignOk = item.messages > 0 ? (((item.messages - item.dkimAlignFail) / item.messages) * 100).toFixed(0) : '0';
+
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td class="mono"><strong>${item.sourceIp}</strong></td>
+        <td class="mono">${item.headerFrom}</td>
+        <td><strong>${item.messages}</strong></td>
+        <td>${item.failed}</td>
+        <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
+        <td class="mono">SPF ${spfAlignOk}% / DKIM ${dkimAlignOk}%</td>
+      `;
+      top5Body.appendChild(tr);
+    });
   }
 
   function looksLikeDmarcXml(str) {
@@ -229,11 +395,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function resolveMsgReaderCtor() {
-    const candidates = [
-      window.MsgReader,
-      window.MSGReader,
-      window.msgreader
-    ];
+    const candidates = [window.MsgReader, window.MSGReader, window.msgreader];
     for (const cand of candidates) {
       if (typeof cand === 'function') return cand;
       if (cand && typeof cand.default === 'function') return cand.default;
@@ -244,10 +406,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function tryMsgReaderFallback(arrayBuffer) {
     const MsgReaderCtor = resolveMsgReaderCtor();
     if (!MsgReaderCtor) {
-      const reason = window.__msgreaderLoadError
-        ? 'MsgReader script failed to load (network/blocker)'
-        : 'MsgReader global not found on window';
-      return { ok: false, msgSummary: reason };
+      return { ok: false, msgSummary: 'MsgReader not available' };
     }
 
     try {
@@ -383,6 +542,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!file) return;
 
     warningsWrapper.classList.add('hidden');
+    top5Section.classList.add('hidden');
 
     try {
       fileInfo.textContent = `Processing file: ${file.name}...`;
@@ -405,18 +565,22 @@ document.addEventListener('DOMContentLoaded', () => {
       const endDate = formatUnixDate(getText(dateRange, 'end'));
 
       const records = Array.from(xmlDoc.getElementsByTagName('record')).map(parseRecordNode);
-      const totalMessages = records.reduce((sum, r) => sum + r.count, 0);
+      currentRecords = records;
+      const metrics = computeMetrics(records);
 
       renderDetailTable(records, orgName, domain, false);
+      renderTop5Table(records);
+      reportersDetails.classList.remove('hidden');
+      reportersDetails.open = true;
 
       summarySection.innerHTML = `
-        <div class="summary-item"><strong>Reporter</strong><span>${orgName}</span></div>
-        <div class="summary-item"><strong>Domain</strong><span>${domain}</span></div>
-        <div class="summary-item"><strong>Total Messages</strong><span>${totalMessages}</span></div>
-        <div class="summary-item"><strong>Date Range</strong><span>${beginDate} – ${endDate}</span></div>
+        <div class="summary-item"><strong>Reporter / Domain</strong><span>${orgName}</span><div class="summary-sub">${domain} · ${metrics.total} msgs</div></div>
+        <div class="summary-item"><strong>DMARC Pass</strong><span><span class="badge ${getPercentBadgeClass(metrics.dmarcPct)}">${metrics.dmarcPct.toFixed(1)}%</span></span><div class="summary-sub">${metrics.dispText}</div></div>
+        <div class="summary-item"><strong>SPF Auth / Align</strong><span>${metrics.spfAuthPct.toFixed(1)}% / ${metrics.spfAlignPct.toFixed(1)}%</span><div class="summary-sub">auth / aligned</div></div>
+        <div class="summary-item"><strong>DKIM Auth / Align</strong><span>${metrics.dkimAuthPct.toFixed(1)}% / ${metrics.dkimAlignPct.toFixed(1)}%</span><div class="summary-sub">${beginDate} – ${endDate}</div></div>
       `;
       summarySection.classList.remove('hidden');
-      resultTable.classList.remove('hidden');
+      top5Section.classList.remove('hidden');
       fileInfo.textContent = `Showing report from: ${file.name}`;
     } catch (err) {
       fileInfo.textContent = `Error: ${err.message}`;
@@ -440,7 +604,7 @@ document.addEventListener('DOMContentLoaded', () => {
     fileInfo.textContent = `Found ${files.length} files in directory. Processing...`;
 
     directoryCache = {};
-    let totalGlobalMessages = 0;
+    currentRecords = [];
     let successfulFiles = 0;
     let minTimestamp = Infinity;
     let maxTimestamp = -Infinity;
@@ -474,7 +638,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const records = Array.from(xmlDoc.getElementsByTagName('record')).map(parseRecordNode);
         records.forEach(rec => {
-          totalGlobalMessages += rec.count;
+          currentRecords.push(rec);
           directoryCache[orgName].totalMessages += rec.count;
           if (rec.dmarcPassed === 'pass') {
             directoryCache[orgName].passMessages += rec.count;
@@ -488,19 +652,25 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
+    const metrics = computeMetrics(currentRecords);
     renderOverviewTable();
+    renderTop5Table(currentRecords);
 
     const rangeStr = (minTimestamp !== Infinity && maxTimestamp !== -Infinity)
       ? `${formatUnixDate(minTimestamp)} – ${formatUnixDate(maxTimestamp)}`
       : 'Not available';
 
     summarySection.innerHTML = `
-      <div class="summary-item"><strong>Loaded Files</strong><span>${successfulFiles} (${failedFiles.length} failed / ${files.length} total)</span></div>
-      <div class="summary-item"><strong>Total Messages</strong><span>${totalGlobalMessages}</span></div>
-      <div class="summary-item"><strong>Unique Reporters</strong><span>${Object.keys(directoryCache).length}</span></div>
-      <div class="summary-item"><strong>Date Range</strong><span>${rangeStr}</span></div>
+      <div class="summary-item"><strong>Files / Messages</strong><span>${successfulFiles} ok · ${failedFiles.length} fail</span><div class="summary-sub">${metrics.total} msgs · ${Object.keys(directoryCache).length} reporters</div></div>
+      <div class="summary-item"><strong>DMARC Pass</strong><span><span class="badge ${getPercentBadgeClass(metrics.dmarcPct)}">${metrics.dmarcPct.toFixed(1)}%</span></span><div class="summary-sub">${metrics.dispText}</div></div>
+      <div class="summary-item"><strong>SPF Auth / Align</strong><span>${metrics.spfAuthPct.toFixed(1)}% / ${metrics.spfAlignPct.toFixed(1)}%</span><div class="summary-sub">auth / aligned</div></div>
+      <div class="summary-item"><strong>DKIM Auth / Align</strong><span>${metrics.dkimAuthPct.toFixed(1)}% / ${metrics.dkimAlignPct.toFixed(1)}%</span><div class="summary-sub">${rangeStr}</div></div>
     `;
     summarySection.classList.remove('hidden');
+
+    top5Section.classList.remove('hidden');
+    reportersDetails.classList.remove('hidden');
+    reportersDetails.open = false;
 
     if (failedFiles.length > 0) {
       warningsWrapper.className = 'warnings-container';
@@ -517,8 +687,7 @@ document.addEventListener('DOMContentLoaded', () => {
       warningsWrapper.classList.add('hidden');
     }
 
-    resultTable.classList.remove('hidden');
-    fileInfo.textContent = `Directory analysis complete: ${successfulFiles} loaded, ${failedFiles.length} failed. (Click a reporter row to inspect details)`;
+    fileInfo.textContent = `Directory analysis complete: ${successfulFiles} loaded, ${failedFiles.length} failed.`;
     dirInput.value = '';
   });
 
@@ -537,10 +706,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     Object.keys(directoryCache).forEach(org => {
       const data = directoryCache[org];
-      const share = totalGlobalMessages > 0 ? ((data.totalMessages / totalGlobalMessages) * 100).toFixed(1) : 0;
-      const passPercent = data.totalMessages > 0 ? ((data.passMessages / data.totalMessages) * 100).toFixed(1) : 0;
-
-      const passBadgeClass = passPercent >= 90 ? 'pass' : (passPercent >= 50 ? 'neutral' : 'fail');
+      const share = totalGlobalMessages > 0 ? ((data.totalMessages / totalGlobalMessages) * 100).toFixed(1) : '0.0';
+      const passPercent = data.totalMessages > 0 ? (data.passMessages / data.totalMessages) * 100 : 0;
+      const passBadgeClass = getPercentBadgeClass(passPercent);
 
       const tr = document.createElement('tr');
       tr.className = 'clickable-row';
@@ -549,7 +717,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <td>${data.fileCount}</td>
         <td><strong>${data.totalMessages}</strong></td>
         <td>${share}%</td>
-        <td><span class="badge ${passBadgeClass}">${passPercent}%</span></td>
+        <td><span class="badge ${passBadgeClass}">${passPercent.toFixed(1)}%</span></td>
       `;
 
       tr.addEventListener('click', () => {
