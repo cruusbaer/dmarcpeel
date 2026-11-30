@@ -1,8 +1,8 @@
 document.addEventListener('DOMContentLoaded', () => {
-  const openFileBtn = document.getElementById('openFileBtn');
-  const singleFileInput = document.getElementById('singleFileInput');
   const openDirBtn = document.getElementById('openDirBtn');
   const dirInput = document.getElementById('dirInput');
+  const openFileBtn = document.getElementById('openFileBtn');
+  const singleFileInput = document.getElementById('singleFileInput');
   const loadingStatus = document.getElementById('loadingStatus');
   const fileInfo = document.getElementById('fileInfo');
   const summarySection = document.getElementById('summarySection');
@@ -31,6 +31,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const senderDetailTitle = document.getElementById('senderDetailTitle');
   const rawDetails = document.getElementById('rawDetails');
   const output = document.getElementById('output');
+  const aboutTabs = document.getElementById('aboutTabs');
 
   let directoryCache = {};
   let currentRecords = [];
@@ -77,10 +78,20 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 3000);
   }
 
-  openFileBtn.addEventListener('click', () => singleFileInput.click());
   openDirBtn.addEventListener('click', () => dirInput.click());
+  openFileBtn.addEventListener('click', () => singleFileInput.click());
   backToOverviewBtn.addEventListener('click', () => renderOverviewTable());
   backToSendersOverviewBtn.addEventListener('click', () => renderSendersOverviewTable(currentRecords));
+
+  aboutTabs.addEventListener('click', (e) => {
+    const btn = e.target.closest('.about-tab');
+    if (!btn) return;
+    const targetKey = btn.dataset.about;
+    aboutTabs.querySelectorAll('.about-tab').forEach(b => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.about-panel').forEach(panel => {
+      panel.classList.toggle('hidden', panel.id !== `about_${targetKey}`);
+    });
+  });
 
   reporterTabs.addEventListener('click', (e) => {
     const btn = e.target.closest('.top5-tab');
