@@ -124,55 +124,180 @@ document.addEventListener('DOMContentLoaded', () => {
     return Array.from(map.values());
   }
 
-  // --- Utökad och robust MSG-parser ---
-  async function parseMsgFile(arrayBuffer) {
-    const uint8 = new Uint8Array(arrayBuffer);
-    const decoder = new TextDecoder('utf-8', { fatal: false });
-    const fullText = decoder.decode(arrayBuffer);
-    
-    // 1. Kolla om XML ligger direkt i textströmmen
-    const xmlMatch = fullText.match(/<\?xml[\s\S]*<\/feedback>/i) || fullText.match(/<feedback[\s\S]*<\/feedback>/i);
-    if (xmlMatch) return xmlMatch[0];
+  function looksLikeDmarcXml(str) {
+    return typeof str === 'string' && (str.includes('<feedback') || str.includes('<?xml'));
+  }
 
-    // 2. Avancerad GZIP-sökning som hanterar OLE-block och trailing bytes
-    for (let i = 0; i < uint8.length - 4; i++) {
-      if (uint8[i] === 0x1f && uint8[i+1] === 0x8b) {
-        // Testa att packa upp med reducerade chunk-storlekar om den stöter på skräp i slutet
-        for (let len = uint8.length - i; len > 100; len -= 512) {
-          try {
-            const inflated = pako.inflate(uint8.slice(i, i + len), { to: 'string' });
-            if (inflated && (inflated.includes('<feedback>') || inflated.includes('<?xml'))) {
-              return inflated;
-            }
-          } catch (e) {
-            // Fortsätt korta ner eller hoppa vidare
-          }
+  function findSignatureOffsets(u8, b0, b1, b2 = null, b3 = null) {
+    const offsets = [];
+    for (let i = 0; i < u8.length - 4; i++) {
+      if (u8[i] === b0 && u8[i + 1] === b1) {
+        if (b2 === null || (u8[i + 2] === b2 && (b3 === null || u8[i + 3] === b3))) {
+          offsets.push(i);
         }
-        // Fallback: prova hela resten av filen direkt
+      }
+    }
+    return offsets;
+  }
+
+  function inflateGzipWithTrimFallback(u8) {
+    if (typeof window.pako === 'undefined') {
+      return { ok: false, error: 'pako not loaded' };
+    }
+    try {
+      const inflated = window.pako.inflate(u8, { to: 'string' });
+      if (looksLikeDmarcXml(inflated)) {
+        return { ok: true, xml: inflated };
+      }
+      return { ok: false, error: 'GZIP inflated without DMARC XML' };
+    } catch (directErr) {
+      for (let len = u8.length - 512; len > 128; len -= 512) {
         try {
-          const inflated = pako.inflate(uint8.slice(i), { to: 'string' });
-          if (inflated && (inflated.includes('<feedback>') || inflated.includes('<?xml'))) {
-            return inflated;
+          const inflated = window.pako.inflate(u8.slice(0, len), { to: 'string' });
+          if (looksLikeDmarcXml(inflated)) {
+            return { ok: true, xml: inflated };
           }
-        } catch (e) {}
+        } catch (_) {}
+      }
+      return { ok: false, error: directErr && directErr.message ? directErr.message : 'GZIP inflate error' };
+    }
+  }
+
+  async function extractXmlFromBytes(bytes) {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+    const meta = {
+      size: u8.length,
+      gzOffsets: findSignatureOffsets(u8, 0x1f, 0x8b),
+      zipOffsets: findSignatureOffsets(u8, 0x50, 0x4b, 0x03, 0x04),
+      gzErr: null,
+      zipErr: null
+    };
+
+    if (!u8.length) {
+      return { ok: false, reason: 'Empty payload', meta };
+    }
+
+    const rawText = new TextDecoder('utf-8', { fatal: false }).decode(u8);
+    const xmlMatch = rawText.match(/<\?xml[\s\S]*<\/feedback>/i) || rawText.match(/<feedback[\s\S]*<\/feedback>/i);
+    if (xmlMatch && looksLikeDmarcXml(xmlMatch[0])) {
+      return { ok: true, xml: xmlMatch[0], meta };
+    }
+
+    if (u8.length >= 2 && u8[0] === 0x1f && u8[1] === 0x8b) {
+      const topGz = inflateGzipWithTrimFallback(u8);
+      if (topGz.ok) return { ok: true, xml: topGz.xml, meta };
+      meta.gzErr = `top: ${topGz.error}`;
+    }
+
+    if (u8.length >= 4 && u8[0] === 0x50 && u8[1] === 0x4b && u8[2] === 0x03 && u8[3] === 0x04 && typeof window.JSZip !== 'undefined') {
+      try {
+        const zip = await window.JSZip.loadAsync(u8);
+        const xmlName = Object.keys(zip.files).find(n => n.toLowerCase().endsWith('.xml'));
+        if (xmlName) {
+          const txt = await zip.files[xmlName].async('string');
+          if (looksLikeDmarcXml(txt)) return { ok: true, xml: txt, meta };
+        }
+      } catch (e) {
+        meta.zipErr = `top: ${e.message}`;
       }
     }
 
-    // 3. Kolla efter inbäddade ZIP-arkiv
-    for (let i = 0; i < uint8.length - 4; i++) {
-      if (uint8[i] === 0x50 && uint8[i+1] === 0x4b && uint8[i+2] === 0x03 && uint8[i+3] === 0x04) {
+    for (const offset of meta.gzOffsets) {
+      const gzRes = inflateGzipWithTrimFallback(u8.slice(offset));
+      if (gzRes.ok) {
+        return { ok: true, xml: gzRes.xml, meta };
+      }
+      meta.gzErr = `offset ${offset}: ${gzRes.error}`;
+    }
+
+    if (typeof window.JSZip !== 'undefined') {
+      for (const offset of meta.zipOffsets) {
         try {
-          const zip = new JSZip();
-          const zipContent = await zip.loadAsync(uint8.slice(i));
-          const xmlFilename = Object.keys(zipContent.files).find(name => name.toLowerCase().endsWith('.xml'));
-          if (xmlFilename) {
-            return await zipContent.files[xmlFilename].async('string');
+          const zip = await window.JSZip.loadAsync(u8.slice(offset));
+          const xmlName = Object.keys(zip.files).find(n => n.toLowerCase().endsWith('.xml'));
+          if (xmlName) {
+            const txt = await zip.files[xmlName].async('string');
+            if (looksLikeDmarcXml(txt)) return { ok: true, xml: txt, meta };
           }
-        } catch (e) {}
+        } catch (e) {
+          meta.zipErr = `offset ${offset}: ${e.message}`;
+        }
       }
     }
 
-    throw new Error('Could not extract valid DMARC XML from .msg file structure.');
+    return { ok: false, reason: 'No valid DMARC XML extracted', meta };
+  }
+
+  function tryMsgReaderFallback(arrayBuffer) {
+    const MsgReaderCtor = window.MsgReader || (window.MSGReader && window.MSGReader.default);
+    if (!MsgReaderCtor) {
+      return { ok: false, msgSummary: 'MsgReader not loaded' };
+    }
+
+    try {
+      const reader = new MsgReaderCtor(arrayBuffer);
+      const data = reader.getFileData();
+      const atts = (data && data.attachments) || [];
+      if (!atts.length) {
+        return { ok: false, msgSummary: 'MsgReader: 0 attachments' };
+      }
+
+      const candidates = [];
+      for (const att of atts) {
+        const info = reader.getAttachment(att);
+        const content = (info && info.content) || att.content;
+        const attName = att.fileName || att.name || '(unnamed)';
+        const len = content ? content.length : 0;
+        candidates.push({ attName, len, content });
+      }
+      return { ok: true, candidates, msgSummary: `MsgReader: ${atts.length} attachment(s)` };
+    } catch (err) {
+      return { ok: false, msgSummary: `MsgReader error: ${err.message}` };
+    }
+  }
+
+  function formatDiagMessage(reason, meta, extraNote = '') {
+    const parts = [
+      reason,
+      `size=${meta.size}B`,
+      `gzOffsets=[${meta.gzOffsets.join(',')}]`,
+      `zipOffsets=[${meta.zipOffsets.join(',')}]`
+    ];
+    if (meta.gzErr) parts.push(`gzErr=(${meta.gzErr})`);
+    if (meta.zipErr) parts.push(`zipErr=(${meta.zipErr})`);
+    if (extraNote) parts.push(extraNote);
+    return parts.join(' | ');
+  }
+
+  async function parseMsgFile(arrayBuffer) {
+    const u8 = new Uint8Array(arrayBuffer);
+    const direct = await extractXmlFromBytes(u8);
+    if (direct.ok) {
+      return direct.xml;
+    }
+
+    const msgRes = tryMsgReaderFallback(arrayBuffer);
+    if (msgRes.ok && msgRes.candidates) {
+      const attNotes = [];
+      for (const cand of msgRes.candidates) {
+        if (!cand.content || !cand.content.length) {
+          attNotes.push(`"${cand.attName}" (0B)`);
+          continue;
+        }
+        const extracted = await extractXmlFromBytes(cand.content);
+        if (extracted.ok) {
+          return extracted.xml;
+        }
+        attNotes.push(`"${cand.attName}" (${cand.len}B: ${extracted.reason})`);
+      }
+      throw new Error(formatDiagMessage(
+        direct.reason,
+        direct.meta,
+        `${msgRes.msgSummary} [${attNotes.join(', ')}]`
+      ));
+    }
+
+    throw new Error(formatDiagMessage(direct.reason, direct.meta, msgRes.msgSummary));
   }
 
   async function extractXmlFromFile(file) {
@@ -180,28 +305,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const arrayBuffer = await file.arrayBuffer();
     const uint8Array = new Uint8Array(arrayBuffer);
 
-    if (filename.endsWith('.gz') || (uint8Array.length > 2 && uint8Array[0] === 0x1f && uint8Array[1] === 0x8b)) {
-      return pako.inflate(uint8Array, { to: 'string' });
+    if (filename.endsWith('.msg')) {
+      return await parseMsgFile(arrayBuffer);
     }
-    if (filename.endsWith('.zip') || (uint8Array.length > 2 && uint8Array[0] === 0x50 && uint8Array[1] === 0x4b)) {
-      const zip = new JSZip();
-      const zipContent = await zip.loadAsync(arrayBuffer);
-      const xmlFilename = Object.keys(zipContent.files).find(name => name.toLowerCase().endsWith('.xml'));
-      if (!xmlFilename) throw new Error('No XML file found inside ZIP archive.');
-      return await zipContent.files[xmlFilename].async('string');
-    }
+
     if (filename.endsWith('.eml')) {
       const emlText = new TextDecoder().decode(arrayBuffer);
-      const xmlMatch = emlText.match(/<\?xml[\s\S]*<\/feedback>/i);
+      const xmlMatch = emlText.match(/<\?xml[\s\S]*<\/feedback>/i) || emlText.match(/<feedback[\s\S]*<\/feedback>/i);
       if (xmlMatch) return xmlMatch[0];
-      throw new Error('Could not extract XML from EML attachment.');
+      throw new Error(`Could not extract XML from EML attachment | size=${uint8Array.length}B`);
     }
-    if (filename.endsWith('.msg')) return await parseMsgFile(arrayBuffer);
 
-    const decoder = new TextDecoder('utf-8');
-    const text = decoder.decode(arrayBuffer);
-    if (text.includes('<feedback>') || text.includes('<?xml')) return text;
-    throw new Error('Unsupported format or invalid XML.');
+    const res = await extractXmlFromBytes(uint8Array);
+    if (res.ok) return res.xml;
+    throw new Error(formatDiagMessage(res.reason, res.meta));
   }
 
   function renderDetailTable(records, orgName, domain, showBackNav = true) {
@@ -351,18 +468,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
         successfulFiles++;
       } catch (e) {
-        failedFiles.push({ name: file.name, error: e.message });
+        failedFiles.push({ name: file.webkitRelativePath || file.name, error: e.message });
       }
     }
 
     renderOverviewTable();
 
-    const rangeStr = (minTimestamp !== Infinity && maxTimestamp !== -Infinity) 
-      ? `${formatUnixDate(minTimestamp)} – ${formatUnixDate(maxTimestamp)}` 
+    const rangeStr = (minTimestamp !== Infinity && maxTimestamp !== -Infinity)
+      ? `${formatUnixDate(minTimestamp)} – ${formatUnixDate(maxTimestamp)}`
       : 'Not available';
 
     summarySection.innerHTML = `
-      <div class="summary-item"><strong>Loaded Files</strong><span>${successfulFiles} (${files.length} found)</span></div>
+      <div class="summary-item"><strong>Loaded Files</strong><span>${successfulFiles} (${failedFiles.length} failed / ${files.length} total)</span></div>
       <div class="summary-item"><strong>Total Messages</strong><span>${totalGlobalMessages}</span></div>
       <div class="summary-item"><strong>Unique Reporters</strong><span>${Object.keys(directoryCache).length}</span></div>
       <div class="summary-item"><strong>Date Range</strong><span>${rangeStr}</span></div>
@@ -373,7 +490,7 @@ document.addEventListener('DOMContentLoaded', () => {
       warningsWrapper.className = 'warnings-container';
       warningsWrapper.innerHTML = `
         <details style="margin-top: 0;">
-          <summary>⚠️ ${failedFiles.length} file(s) could not be parsed (Click for details)</summary>
+          <summary>▾ ${failedFiles.length} file(s) failed to load (Click to inspect details)</summary>
           <div class="warnings-list">
             ${failedFiles.map(f => `<div><strong>${f.name}:</strong> ${f.error}</div>`).join('')}
           </div>
@@ -385,7 +502,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     resultTable.classList.remove('hidden');
-    fileInfo.textContent = `Directory analysis complete: ${successfulFiles} files processed. (Click a reporter row to inspect details)`;
+    fileInfo.textContent = `Directory analysis complete: ${successfulFiles} loaded, ${failedFiles.length} failed. (Click a reporter row to inspect details)`;
     dirInput.value = '';
   });
 
