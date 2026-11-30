@@ -99,24 +99,21 @@
       color: #64748b;
       font-weight: 400;
     }
-    .top5-box,
-    .about-box {
+    .top5-box {
       background: #ffffff;
       border: 1px solid #e2e8f0;
       border-radius: 8px;
       padding: 1rem 1.5rem;
       margin-top: 1.25rem;
     }
-    .top5-header,
-    .about-header {
+    .top5-header {
       display: flex;
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
       gap: 0.75rem;
     }
-    .top5-header h2,
-    .about-header h2 {
+    .top5-header h2 {
       margin: 0;
       font-size: 1rem;
       color: #1e293b;
@@ -297,6 +294,13 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 0.85rem;
     }
+    .about-content {
+      margin-top: 0.75rem;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 1rem 1.5rem;
+    }
     .about-panel {
       margin-top: 0.9rem;
       font-size: 0.875rem;
@@ -443,58 +447,58 @@
       <pre id="output"></pre>
     </details>
 
-    <section class="about-box" aria-label="About DMARCpeel">
-      <div class="about-header">
-        <h2>About</h2>
+    <details id="aboutDetails">
+      <summary>About</summary>
+      <div class="about-content">
         <div id="aboutTabs" class="about-tabs">
           <button type="button" class="about-tab active" data-about="understanding">Understanding DMARC</button>
           <button type="button" class="about-tab" data-about="getting_started">Getting Started with DMARCpeel</button>
           <button type="button" class="about-tab" data-about="way_of_work">Recommended Way of Work</button>
           <button type="button" class="about-tab" data-about="libraries">External Libraries &amp; Licenses</button>
         </div>
-      </div>
 
-      <div id="about_understanding" class="about-panel">
-        <ul class="info-list">
-          <li><strong>DMARC (Domain-based Message Authentication, Reporting, and Conformance):</strong> A policy layer built on top of SPF and DKIM. It tells receiving mail servers what to do if an email claiming to be from your domain fails authentication, and instructs them to send aggregate XML reports back to you.</li>
-          <li><strong>DMARC Pass:</strong> A message passes DMARC when <strong>either</strong> SPF alignment <strong>or</strong> DKIM alignment (or both) passes. Both do not need to pass simultaneously for DMARC to succeed.</li>
-          <li><strong>SPF Auth vs. SPF Alignment:</strong> <em>SPF Auth</em> checks whether the sending server IP is authorized in your DNS SPF record for the hidden envelope sender (<code>Return-Path</code>). <em>SPF Alignment</em> checks whether that authenticated domain matches the visible <code>Header From</code> domain.</li>
-          <li><strong>DKIM Auth vs. DKIM Alignment:</strong> <em>DKIM Auth</em> checks whether the cryptographic DKIM signature is valid and the message was not altered in transit. <em>DKIM Alignment</em> checks whether the signing domain (<code>d=</code>) matches the visible <code>Header From</code> domain.</li>
-          <li><strong>Disposition (<code>none</code>, <code>quarantine</code>, <code>reject</code>):</strong> The receiving server action on DMARC failure – <code>none</code> (monitor only), <code>quarantine</code> (typically spam/junk folder), or <code>reject</code> (blocked during SMTP delivery).</li>
-          <li><strong>Pass % Color Coding:</strong> Green at <code>99%</code> and above, yellow from <code>90%</code> up to under <code>99%</code>, and red below <code>90%</code>.</li>
-        </ul>
-      </div>
+        <div id="about_understanding" class="about-panel">
+          <ul class="info-list">
+            <li><strong>DMARC (Domain-based Message Authentication, Reporting, and Conformance):</strong> A policy layer built on top of SPF and DKIM. It tells receiving mail servers what to do if an email claiming to be from your domain fails authentication, and instructs them to send aggregate XML reports back to you.</li>
+            <li><strong>DMARC Pass:</strong> A message passes DMARC when <strong>either</strong> SPF alignment <strong>or</strong> DKIM alignment (or both) passes. Both do not need to pass simultaneously for DMARC to succeed.</li>
+            <li><strong>SPF Auth vs. SPF Alignment:</strong> <em>SPF Auth</em> checks whether the sending server IP is authorized in your DNS SPF record for the hidden envelope sender (<code>Return-Path</code>). <em>SPF Alignment</em> checks whether that authenticated domain matches the visible <code>Header From</code> domain.</li>
+            <li><strong>DKIM Auth vs. DKIM Alignment:</strong> <em>DKIM Auth</em> checks whether the cryptographic DKIM signature is valid and the message was not altered in transit. <em>DKIM Alignment</em> checks whether the signing domain (<code>d=</code>) matches the visible <code>Header From</code> domain.</li>
+            <li><strong>Disposition (<code>none</code>, <code>quarantine</code>, <code>reject</code>):</strong> The receiving server action on DMARC failure – <code>none</code> (monitor only), <code>quarantine</code> (typically spam/junk folder), or <code>reject</code> (blocked during SMTP delivery).</li>
+            <li><strong>Pass % Color Coding:</strong> Green at <code>99%</code> and above, yellow from <code>90%</code> up to under <code>99%</code>, and red below <code>90%</code>.</li>
+          </ul>
+        </div>
 
-      <div id="about_getting_started" class="about-panel hidden">
-        <ul class="info-list">
-          <li><strong>What is DMARCpeel?</strong> DMARCpeel is a lightweight, zero-server DMARC aggregate report analyzer built for small and mid-sized organizations (typically handling up to a few thousand messages per day). All decompression and XML parsing run locally in your browser – no report data or IP addresses are uploaded to an external server.</li>
-          <li><strong>Run Locally Without Visiting the Website:</strong> You can download <code>index.html</code> and <code>app.js</code> and open <code>index.html</code> directly on your own machine without visiting the hosted page.</li>
-          <li><strong>Directory vs. Single Report:</strong> Use <strong>Select Directory</strong> to analyze a folder of saved reports across reporters, senders, and days. Use <strong>Select Single Report</strong> when you want a quick look at one specific file or inspect its raw extracted XML.</li>
-          <li><strong>How to Prepare Your Reports:</strong> Create a dedicated local folder, then either manually copy/drag <code>.msg</code> report emails from Outlook into that folder or use a script to collect them (and optionally extract attachments directly in the script). Supported formats include <code>.msg</code>, <code>.eml</code>, <code>.xml</code>, <code>.gz</code>, and <code>.zip</code>.</li>
-        </ul>
-      </div>
+        <div id="about_getting_started" class="about-panel hidden">
+          <ul class="info-list">
+            <li><strong>What is DMARCpeel?</strong> DMARCpeel is a lightweight, zero-server DMARC aggregate report analyzer built for small and mid-sized organizations (typically handling up to a few thousand messages per day). All decompression and XML parsing run locally in your browser – no report data or IP addresses are uploaded to an external server.</li>
+            <li><strong>Run Locally Without Visiting the Website:</strong> You can download <code>index.html</code> and <code>app.js</code> and open <code>index.html</code> directly on your own machine without visiting the hosted page.</li>
+            <li><strong>Directory vs. Single Report:</strong> Use <strong>Select Directory</strong> to analyze a folder of saved reports across reporters, senders, and days. Use <strong>Select Single Report</strong> when you want a quick look at one specific file or inspect its raw extracted XML.</li>
+            <li><strong>How to Prepare Your Reports:</strong> Create a dedicated local folder, then either manually copy/drag <code>.msg</code> report emails from Outlook into that folder or use a script to collect them (and optionally extract attachments directly in the script). Supported formats include <code>.msg</code>, <code>.eml</code>, <code>.xml</code>, <code>.gz</code>, and <code>.zip</code>.</li>
+          </ul>
+        </div>
 
-      <div id="about_way_of_work" class="about-panel hidden">
-        <ul class="info-list">
-          <li><strong>Start with Top 5 Reporters &amp; Daily Overview:</strong> Spot sudden single-day drops in <em>Daily Overview</em> and see if a receiving provider stands out in <em>Top 5 Reporters</em>. Click a reporter row to inspect its records. Reporters are only messengers – do not contact receiving providers to fix your alignment.</li>
-          <li><strong>Investigate Top 5 Senders &amp; Senders Table:</strong> Look at <code>Source IP</code> and <code>Header From</code> across all reporters. Click any IP address to look up its network owner and sort failures into three buckets:
-            <ul>
-              <li><strong>Legitimate Services Missing Setup (Action Required):</strong> High or recurring volume from known cloud tools (CRMs, newsletter platforms, ticketing or billing apps) where <code>DKIM Auth</code> may pass under the vendor domain but <code>DKIM Align</code> or <code>SPF Align</code> fails. Configure custom DKIM signing (CNAME/TXT) and/or update SPF for your domain in that service.</li>
-              <li><strong>Forwarding &amp; Mailing Lists (Ignore):</strong> Low-volume failures from unrelated servers when messages are auto-forwarded or modified in transit. This is normal mail behavior and does not require DNS changes.</li>
-              <li><strong>Spoofing &amp; Abuse (Monitor &amp; Enforce Policy):</strong> Unrecognized IPs failing both SPF and DKIM. Once legitimate senders pass DMARC, move your DNS policy gradually from <code>p=none</code> to <code>p=quarantine</code> and <code>p=reject</code>.</li>
-            </ul>
-          </li>
-        </ul>
-      </div>
+        <div id="about_way_of_work" class="about-panel hidden">
+          <ul class="info-list">
+            <li><strong>Start with Top 5 Reporters &amp; Daily Overview:</strong> Spot sudden single-day drops in <em>Daily Overview</em> and see if a receiving provider stands out in <em>Top 5 Reporters</em>. Click a reporter row to inspect its records. Reporters are only messengers – do not contact receiving providers to fix your alignment.</li>
+            <li><strong>Investigate Top 5 Senders &amp; Senders Table:</strong> Look at <code>Source IP</code> and <code>Header From</code> across all reporters. Click any IP address to look up its network owner and sort failures into three buckets:
+              <ul>
+                <li><strong>Legitimate Services Missing Setup (Action Required):</strong> High or recurring volume from known cloud tools (CRMs, newsletter platforms, ticketing or billing apps) where <code>DKIM Auth</code> may pass under the vendor domain but <code>DKIM Align</code> or <code>SPF Align</code> fails. Configure custom DKIM signing (CNAME/TXT) and/or update SPF for your domain in that service.</li>
+                <li><strong>Forwarding &amp; Mailing Lists (Ignore):</strong> Low-volume failures from unrelated servers when messages are auto-forwarded or modified in transit. This is normal mail behavior and does not require DNS changes.</li>
+                <li><strong>Spoofing &amp; Abuse (Monitor &amp; Enforce Policy):</strong> Unrecognized IPs failing both SPF and DKIM. Once legitimate senders pass DMARC, move your DNS policy gradually from <code>p=none</code> to <code>p=quarantine</code> and <code>p=reject</code>.</li>
+              </ul>
+            </li>
+          </ul>
+        </div>
 
-      <div id="about_libraries" class="about-panel hidden">
-        <ul class="info-list">
-          <li><strong>pako</strong> – GZIP decompression (<a href="https://github.com/nodeca/pako/blob/master/LICENSE" target="_blank" rel="noopener">MIT</a>)</li>
-          <li><strong>JSZip</strong> – ZIP archive extraction (<a href="https://github.com/Stuk/jszip/blob/main/LICENSE.markdown" target="_blank" rel="noopener">MIT / GPLv3</a>)</li>
-          <li><strong>@kenjiuno/msgreader</strong> – Outlook .msg OLE2 parsing (<a href="https://github.com/HiraokaHyperTools/MSGReader/blob/master/LICENSE.md" target="_blank" rel="noopener">MIT</a>)</li>
-        </ul>
+        <div id="about_libraries" class="about-panel hidden">
+          <ul class="info-list">
+            <li><strong>pako</strong> – GZIP decompression (<a href="https://github.com/nodeca/pako/blob/master/LICENSE" target="_blank" rel="noopener">MIT</a>)</li>
+            <li><strong>JSZip</strong> – ZIP archive extraction (<a href="https://github.com/Stuk/jszip/blob/main/LICENSE.markdown" target="_blank" rel="noopener">MIT / GPLv3</a>)</li>
+            <li><strong>@kenjiuno/msgreader</strong> – Outlook .msg OLE2 parsing (<a href="https://github.com/HiraokaHyperTools/MSGReader/blob/master/LICENSE.md" target="_blank" rel="noopener">MIT</a>)</li>
+          </ul>
+        </div>
       </div>
-    </section>
+    </details>
   </main>
 
   <script src="app.js"></script>
