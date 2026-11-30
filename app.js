@@ -6,9 +6,16 @@ document.addEventListener('DOMContentLoaded', () => {
   const loadingStatus = document.getElementById('loadingStatus');
   const fileInfo = document.getElementById('fileInfo');
   const summarySection = document.getElementById('summarySection');
-  const top5Section = document.getElementById('top5Section');
-  const top5Tabs = document.getElementById('top5Tabs');
-  const top5Body = document.getElementById('top5Body');
+  const topReportersSection = document.getElementById('topReportersSection');
+  const reporterTabs = document.getElementById('reporterTabs');
+  const topReportersBody = document.getElementById('topReportersBody');
+  const topSendersSection = document.getElementById('topSendersSection');
+  const senderTabs = document.getElementById('senderTabs');
+  const topSendersBody = document.getElementById('topSendersBody');
+  const dailyInlineSection = document.getElementById('dailyInlineSection');
+  const dailyInlineGrid = document.getElementById('dailyInlineGrid');
+  const dailyDetails = document.getElementById('dailyDetails');
+  const dailyDetailsGrid = document.getElementById('dailyDetailsGrid');
   const warningsWrapper = document.getElementById('warningsWrapper');
   const reportersDetails = document.getElementById('reportersDetails');
   const resultTable = document.getElementById('resultTable');
@@ -22,7 +29,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   let directoryCache = {};
   let currentRecords = [];
-  let activeTop5Tab = 'failed';
+  let currentDailyMap = new Map();
+  let activeReporterTab = 'failed';
+  let activeSenderTab = 'failed';
   let parserReady = false;
 
   function markParserReady(msg) {
@@ -51,12 +60,26 @@ document.addEventListener('DOMContentLoaded', () => {
   openDirBtn.addEventListener('click', () => dirInput.click());
   backToOverviewBtn.addEventListener('click', () => renderOverviewTable());
 
-  top5Tabs.addEventListener('click', (e) => {
+  reporterTabs.addEventListener('click', (e) => {
     const btn = e.target.closest('.top5-tab');
     if (!btn) return;
-    activeTop5Tab = btn.dataset.tab;
-    top5Tabs.querySelectorAll('.top5-tab').forEach(b => b.classList.toggle('active', b === btn));
-    renderTop5Table(currentRecords);
+    activeReporterTab = btn.dataset.tab;
+    reporterTabs.querySelectorAll('.top5-tab').forEach(b => b.classList.toggle('active', b === btn));
+    renderTopReportersTable(currentRecords);
+  });
+
+  senderTabs.addEventListener('click', (e) => {
+    const btn = e.target.closest('.top5-tab');
+    if (!btn) return;
+    activeSenderTab = btn.dataset.tab;
+    senderTabs.querySelectorAll('.top5-tab').forEach(b => b.classList.toggle('active', b === btn));
+    renderTopSendersTable(currentRecords);
+  });
+
+  window.addEventListener('resize', () => {
+    if (currentDailyMap.size > 0) {
+      renderDailyOverview(currentDailyMap);
+    }
   });
 
   function getText(parent, tagName, fallback = '–') {
@@ -80,10 +103,21 @@ document.addEventListener('DOMContentLoaded', () => {
     return 'fail';
   }
 
+  function getTileClass(pct) {
+    if (pct >= 100) return 'pass-tile';
+    if (pct >= 90) return 'warn-tile';
+    return 'fail-tile';
+  }
+
   function formatUnixDate(unixStr) {
     const ts = parseInt(unixStr, 10);
     if (isNaN(ts)) return '–';
     return new Date(ts * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+  }
+
+  function unixToUtcDay(unixTs) {
+    if (isNaN(unixTs) || unixTs <= 0) return null;
+    return new Date(unixTs * 1000).toISOString().slice(0, 10);
   }
 
   function compareIPs(ipA, ipB) {
@@ -104,7 +138,7 @@ document.addEventListener('DOMContentLoaded', () => {
     return ipA.localeCompare(ipB);
   }
 
-  function parseRecordNode(record) {
+  function parseRecordNode(record, orgName = 'Unknown Reporter', dayKey = null) {
     const row = record.getElementsByTagName('row')[0];
     const identifiers = record.getElementsByTagName('identifiers')[0];
     const authResults = record.getElementsByTagName('auth_results')[0];
@@ -131,6 +165,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     return {
+      orgName,
+      dayKey,
       sourceIp,
       count,
       headerFrom,
@@ -206,7 +242,90 @@ document.addEventListener('DOMContentLoaded', () => {
     };
   }
 
-  function renderTop5Table(records) {
+  function sortGroupedRows(rows, activeTab) {
+    if (activeTab === 'low_pct') {
+      return rows
+        .filter(r => r.messages >= 10 && r.passPct < 100)
+        .sort((a, b) => a.passPct - b.passPct || b.failed - a.failed);
+    }
+    if (activeTab === 'volume') {
+      return rows
+        .filter(r => r.messages > 0)
+        .sort((a, b) => b.messages - a.messages);
+    }
+    const fieldMap = {
+      failed: 'failed',
+      spf_auth: 'spfAuthFail',
+      spf_align: 'spfAlignFail',
+      dkim_auth: 'dkimAuthFail',
+      dkim_align: 'dkimAlignFail'
+    };
+    const field = fieldMap[activeTab] || 'failed';
+    return rows
+      .filter(r => r[field] > 0)
+      .sort((a, b) => b[field] - a[field] || a.passPct - b.passPct);
+  }
+
+  function renderTopReportersTable(records) {
+    const grouped = new Map();
+
+    records.forEach(r => {
+      const key = r.orgName || 'Unknown Reporter';
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          orgName: key,
+          messages: 0,
+          passed: 0,
+          failed: 0,
+          spfAuthFail: 0,
+          spfAlignFail: 0,
+          dkimAuthFail: 0,
+          dkimAlignFail: 0
+        });
+      }
+      const g = grouped.get(key);
+      const c = r.count || 0;
+      g.messages += c;
+      if (r.dmarcPassed === 'pass') g.passed += c;
+      else g.failed += c;
+
+      if (r.rawSpfResult !== 'pass') g.spfAuthFail += c;
+      if (r.spfAligned !== 'pass') g.spfAlignFail += c;
+      if (r.rawDkimResult !== 'pass') g.dkimAuthFail += c;
+      if (r.dkimAligned !== 'pass') g.dkimAlignFail += c;
+    });
+
+    const rows = Array.from(grouped.values()).map(g => ({
+      ...g,
+      passPct: g.messages > 0 ? (g.passed / g.messages) * 100 : 0
+    }));
+
+    const top5 = sortGroupedRows(rows, activeReporterTab).slice(0, 5);
+    topReportersBody.innerHTML = '';
+
+    if (top5.length === 0) {
+      topReportersBody.innerHTML = `<tr><td colspan="5" style="color:#64748b;">No matching reporters for this tab.</td></tr>`;
+      return;
+    }
+
+    top5.forEach(item => {
+      const badgeCls = getPercentBadgeClass(item.passPct);
+      const spfAlignOk = item.messages > 0 ? (((item.messages - item.spfAlignFail) / item.messages) * 100).toFixed(0) : '0';
+      const dkimAlignOk = item.messages > 0 ? (((item.messages - item.dkimAlignFail) / item.messages) * 100).toFixed(0) : '0';
+
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td><strong>${item.orgName}</strong></td>
+        <td><strong>${item.messages}</strong></td>
+        <td>${item.failed}</td>
+        <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
+        <td class="mono">SPF ${spfAlignOk}% / DKIM ${dkimAlignOk}%</td>
+      `;
+      topReportersBody.appendChild(tr);
+    });
+  }
+
+  function renderTopSendersTable(records) {
     const grouped = new Map();
 
     records.forEach(r => {
@@ -241,34 +360,11 @@ document.addEventListener('DOMContentLoaded', () => {
       passPct: g.messages > 0 ? (g.passed / g.messages) * 100 : 0
     }));
 
-    let filtered = [];
-    if (activeTop5Tab === 'low_pct') {
-      filtered = rows
-        .filter(r => r.messages >= 10 && r.passPct < 100)
-        .sort((a, b) => a.passPct - b.passPct || b.failed - a.failed);
-    } else if (activeTop5Tab === 'volume') {
-      filtered = rows
-        .filter(r => r.messages > 0)
-        .sort((a, b) => b.messages - a.messages);
-    } else {
-      const fieldMap = {
-        failed: 'failed',
-        spf_auth: 'spfAuthFail',
-        spf_align: 'spfAlignFail',
-        dkim_auth: 'dkimAuthFail',
-        dkim_align: 'dkimAlignFail'
-      };
-      const field = fieldMap[activeTop5Tab] || 'failed';
-      filtered = rows
-        .filter(r => r[field] > 0)
-        .sort((a, b) => b[field] - a[field] || a.passPct - b.passPct);
-    }
-
-    const top5 = filtered.slice(0, 5);
-    top5Body.innerHTML = '';
+    const top5 = sortGroupedRows(rows, activeSenderTab).slice(0, 5);
+    topSendersBody.innerHTML = '';
 
     if (top5.length === 0) {
-      top5Body.innerHTML = `<tr><td colspan="6" style="color:#64748b;">No matching records for this tab.</td></tr>`;
+      topSendersBody.innerHTML = `<tr><td colspan="6" style="color:#64748b;">No matching senders for this tab.</td></tr>`;
       return;
     }
 
@@ -286,8 +382,49 @@ document.addEventListener('DOMContentLoaded', () => {
         <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
         <td class="mono">SPF ${spfAlignOk}% / DKIM ${dkimAlignOk}%</td>
       `;
-      top5Body.appendChild(tr);
+      topSendersBody.appendChild(tr);
     });
+  }
+
+  function renderDailyOverview(dailyMap) {
+    dailyInlineSection.classList.add('hidden');
+    dailyDetails.classList.add('hidden');
+    dailyInlineGrid.innerHTML = '';
+    dailyDetailsGrid.innerHTML = '';
+
+    const days = Array.from(dailyMap.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]));
+
+    if (days.length <= 1) {
+      return;
+    }
+
+    const tilesHtml = days.map(([day, stats]) => {
+      const pct = stats.total > 0 ? (stats.passed / stats.total) * 100 : 0;
+      const tileCls = getTileClass(pct);
+      const badgeCls = getPercentBadgeClass(pct);
+      return `
+        <div class="day-tile ${tileCls}" title="${day}: ${stats.passed}/${stats.total} passed (${pct.toFixed(1)}%)">
+          <div class="day-date">${day.slice(5)}</div>
+          <div class="day-pct"><span class="badge ${badgeCls}">${pct.toFixed(0)}%</span></div>
+          <div class="day-count">${stats.total} msgs</div>
+        </div>
+      `;
+    }).join('');
+
+    const containerWidth = dailyInlineSection.clientWidth || Math.min(window.innerWidth - 32, 1280);
+    const tileFullWidth = 88 + 8; // tile width + flex gap
+    const tilesPerRow = Math.max(1, Math.floor((containerWidth - 48) / tileFullWidth));
+    const maxInlineTiles = tilesPerRow * 3;
+
+    if (days.length <= maxInlineTiles) {
+      dailyInlineGrid.innerHTML = tilesHtml;
+      dailyInlineSection.classList.remove('hidden');
+    } else {
+      dailyDetailsGrid.innerHTML = tilesHtml;
+      dailyDetails.classList.remove('hidden');
+      dailyDetails.open = false;
+    }
   }
 
   function looksLikeDmarcXml(str) {
@@ -542,7 +679,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!file) return;
 
     warningsWrapper.classList.add('hidden');
-    top5Section.classList.add('hidden');
+    topReportersSection.classList.add('hidden');
+    topSendersSection.classList.add('hidden');
+    dailyInlineSection.classList.add('hidden');
+    dailyDetails.classList.add('hidden');
 
     try {
       fileInfo.textContent = `Processing file: ${file.name}...`;
@@ -561,15 +701,31 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const orgName = getText(meta, 'org_name');
       const domain = getText(policy, 'domain');
-      const beginDate = formatUnixDate(getText(dateRange, 'begin'));
-      const endDate = formatUnixDate(getText(dateRange, 'end'));
+      const beginTs = parseInt(getText(dateRange, 'begin', '0'), 10);
+      const endTs = parseInt(getText(dateRange, 'end', '0'), 10);
+      const beginDate = formatUnixDate(beginTs);
+      const endDate = formatUnixDate(endTs);
+      const dayKey = unixToUtcDay(beginTs);
 
-      const records = Array.from(xmlDoc.getElementsByTagName('record')).map(parseRecordNode);
+      const records = Array.from(xmlDoc.getElementsByTagName('record')).map(r => parseRecordNode(r, orgName, dayKey));
       currentRecords = records;
+      currentDailyMap = new Map();
+      if (dayKey) {
+        const dayStats = { total: 0, passed: 0 };
+        records.forEach(rec => {
+          dayStats.total += rec.count;
+          if (rec.dmarcPassed === 'pass') dayStats.passed += rec.count;
+        });
+        currentDailyMap.set(dayKey, dayStats);
+      }
+
       const metrics = computeMetrics(records);
 
       renderDetailTable(records, orgName, domain, false);
-      renderTop5Table(records);
+      renderTopReportersTable(records);
+      renderTopSendersTable(records);
+      renderDailyOverview(currentDailyMap);
+
       reportersDetails.classList.remove('hidden');
       reportersDetails.open = true;
 
@@ -580,7 +736,8 @@ document.addEventListener('DOMContentLoaded', () => {
         <div class="summary-item"><strong>DKIM Auth / Align</strong><span>${metrics.dkimAuthPct.toFixed(1)}% / ${metrics.dkimAlignPct.toFixed(1)}%</span><div class="summary-sub">${beginDate} – ${endDate}</div></div>
       `;
       summarySection.classList.remove('hidden');
-      top5Section.classList.remove('hidden');
+      topReportersSection.classList.remove('hidden');
+      topSendersSection.classList.remove('hidden');
       fileInfo.textContent = `Showing report from: ${file.name}`;
     } catch (err) {
       fileInfo.textContent = `Error: ${err.message}`;
@@ -605,6 +762,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     directoryCache = {};
     currentRecords = [];
+    currentDailyMap = new Map();
     let successfulFiles = 0;
     let minTimestamp = Infinity;
     let maxTimestamp = -Infinity;
@@ -631,12 +789,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!isNaN(beginTs) && beginTs > 0 && beginTs < minTimestamp) minTimestamp = beginTs;
         if (!isNaN(endTs) && endTs > 0 && endTs > maxTimestamp) maxTimestamp = endTs;
 
+        const dayKey = unixToUtcDay(beginTs);
+
         if (!directoryCache[orgName]) {
           directoryCache[orgName] = { orgName, domain, fileCount: 0, totalMessages: 0, passMessages: 0, records: [] };
         }
         directoryCache[orgName].fileCount++;
 
-        const records = Array.from(xmlDoc.getElementsByTagName('record')).map(parseRecordNode);
+        const records = Array.from(xmlDoc.getElementsByTagName('record')).map(r => parseRecordNode(r, orgName, dayKey));
         records.forEach(rec => {
           currentRecords.push(rec);
           directoryCache[orgName].totalMessages += rec.count;
@@ -644,6 +804,15 @@ document.addEventListener('DOMContentLoaded', () => {
             directoryCache[orgName].passMessages += rec.count;
           }
           directoryCache[orgName].records.push(rec);
+
+          if (dayKey) {
+            if (!currentDailyMap.has(dayKey)) {
+              currentDailyMap.set(dayKey, { total: 0, passed: 0 });
+            }
+            const dEntry = currentDailyMap.get(dayKey);
+            dEntry.total += rec.count;
+            if (rec.dmarcPassed === 'pass') dEntry.passed += rec.count;
+          }
         });
 
         successfulFiles++;
@@ -654,7 +823,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const metrics = computeMetrics(currentRecords);
     renderOverviewTable();
-    renderTop5Table(currentRecords);
+    renderTopReportersTable(currentRecords);
+    renderTopSendersTable(currentRecords);
+    renderDailyOverview(currentDailyMap);
 
     const rangeStr = (minTimestamp !== Infinity && maxTimestamp !== -Infinity)
       ? `${formatUnixDate(minTimestamp)} – ${formatUnixDate(maxTimestamp)}`
@@ -668,7 +839,8 @@ document.addEventListener('DOMContentLoaded', () => {
     `;
     summarySection.classList.remove('hidden');
 
-    top5Section.classList.remove('hidden');
+    topReportersSection.classList.remove('hidden');
+    topSendersSection.classList.remove('hidden');
     reportersDetails.classList.remove('hidden');
     reportersDetails.open = false;
 
