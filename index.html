@@ -4,9 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>DMARCpeel – Local DMARC Report Analyzer</title>
-  
+
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@kenjiuno/msgreader@1.17.0/dist/msgreader.min.js"></script>
 
   <style>
     body {
@@ -89,10 +90,18 @@
     }
     .warnings-list {
       margin-top: 0.5rem;
-      max-height: 150px;
+      max-height: 220px;
       overflow-y: auto;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 0.8rem;
+      line-height: 1.45;
+    }
+    .warnings-list > div {
+      padding: 0.25rem 0;
+      border-bottom: 1px dashed #fecdd3;
+    }
+    .warnings-list > div:last-child {
+      border-bottom: none;
     }
     .nav-bar {
       margin-top: 1.5rem;
@@ -186,7 +195,7 @@
     <div id="fileInfo">No file or directory selected yet.</div>
 
     <section id="summarySection" class="summary-card hidden"></section>
-    
+
     <div id="warningsWrapper" class="hidden"></div>
 
     <div id="detailNav" class="nav-bar hidden">
