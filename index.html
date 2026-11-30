@@ -17,7 +17,7 @@
   <style>
     body {
       font-family: system-ui, -apple-system, sans-serif;
-      max-width: 1280px;
+      max-width: 1320px;
       margin: 2rem auto;
       padding: 0 1rem;
       line-height: 1.5;
@@ -50,7 +50,7 @@
       background-color: #334155;
     }
     button:disabled {
-      opacity: 0.55;
+      opacity: 0.45;
       cursor: not-allowed;
     }
     button.secondary {
@@ -58,6 +58,11 @@
     }
     button.secondary:hover:not(:disabled) {
       background-color: #64748b;
+    }
+    button.small-btn {
+      padding: 0.35rem 0.65rem;
+      font-size: 0.8rem;
+      border-radius: 5px;
     }
     input[type="file"] {
       display: none;
@@ -99,32 +104,50 @@
       color: #64748b;
       font-weight: 400;
     }
-    .top5-box {
+    .top-list-box {
       background: #ffffff;
       border: 1px solid #e2e8f0;
       border-radius: 8px;
       padding: 1rem 1.5rem;
       margin-top: 1.25rem;
     }
-    .top5-header {
+    .top-list-header {
       display: flex;
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
       gap: 0.75rem;
     }
-    .top5-header h2 {
+    .top-list-title-row {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+    .top-list-header h2 {
       margin: 0;
       font-size: 1rem;
       color: #1e293b;
     }
-    .top5-tabs,
+    .pager-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.8rem;
+      color: #475569;
+    }
+    .pager-range {
+      min-width: 78px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .top-list-tabs,
     .about-tabs {
       display: flex;
       flex-wrap: wrap;
       gap: 0.4rem;
     }
-    .top5-tab,
+    .top-list-tab,
     .about-tab {
       background-color: #f1f5f9;
       color: #334155;
@@ -132,11 +155,11 @@
       font-size: 0.8rem;
       border-radius: 5px;
     }
-    .top5-tab:hover:not(:disabled),
+    .top-list-tab:hover:not(:disabled),
     .about-tab:hover:not(:disabled) {
       background-color: #e2e8f0;
     }
-    .top5-tab.active,
+    .top-list-tab.active,
     .about-tab.active {
       background-color: #0f172a;
       color: #ffffff;
@@ -212,8 +235,50 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 0.8rem;
     }
+    .table-toolbar {
+      margin-top: 0.85rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+    }
+    .toolbar-left {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+    }
+    .filter-input {
+      padding: 0.4rem 0.65rem;
+      font-size: 0.85rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 5px;
+      background-color: #ffffff;
+      color: #1e293b;
+      min-width: 220px;
+    }
+    .filter-input:focus {
+      outline: none;
+      border-color: #0f172a;
+    }
+    .filter-checkbox-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.85rem;
+      color: #334155;
+      cursor: pointer;
+    }
+    .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.8rem;
+      color: #64748b;
+    }
     .nav-bar {
-      margin-top: 1.25rem;
+      margin-top: 0.85rem;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -227,11 +292,11 @@
       border-radius: 8px;
       overflow: hidden;
       border: 1px solid #e2e8f0;
-      margin-top: 1rem;
+      margin-top: 0.75rem;
       font-size: 0.875rem;
     }
     th, td {
-      padding: 0.75rem 1rem;
+      padding: 0.7rem 0.9rem;
       text-align: left;
       border-bottom: 1px solid #e2e8f0;
     }
@@ -240,6 +305,18 @@
       font-weight: 600;
       color: #334155;
       white-space: nowrap;
+    }
+    th.sortable-th {
+      cursor: pointer;
+      user-select: none;
+    }
+    th.sortable-th:hover {
+      background-color: #e2e8f0;
+    }
+    .sort-indicator {
+      margin-left: 0.3rem;
+      font-size: 0.75rem;
+      color: #64748b;
     }
     tr.clickable-row {
       cursor: pointer;
@@ -252,6 +329,11 @@
     }
     .mono {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    .metric-plain {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      color: #334155;
+      white-space: nowrap;
     }
     a.ip-link {
       color: #0f172a;
@@ -343,17 +425,24 @@
 
     <section id="summarySection" class="summary-card hidden"></section>
 
-    <section id="topReportersSection" class="top5-box hidden">
-      <div class="top5-header">
-        <h2>Top 5 Reporters</h2>
-        <div id="reporterTabs" class="top5-tabs">
-          <button type="button" class="top5-tab active" data-tab="failed">Most Failed</button>
-          <button type="button" class="top5-tab" data-tab="low_pct">Lowest Pass % (min 10)</button>
-          <button type="button" class="top5-tab" data-tab="volume">Highest Volume</button>
-          <button type="button" class="top5-tab" data-tab="spf_auth">SPF Fail</button>
-          <button type="button" class="top5-tab" data-tab="spf_align">SPF Align Fail</button>
-          <button type="button" class="top5-tab" data-tab="dkim_auth">DKIM Fail</button>
-          <button type="button" class="top5-tab" data-tab="dkim_align">DKIM Align Fail</button>
+    <section id="topReportersSection" class="top-list-box hidden">
+      <div class="top-list-header">
+        <div class="top-list-title-row">
+          <h2>Top Reporters</h2>
+          <div class="pager-controls">
+            <button type="button" id="repPrevBtn" class="secondary small-btn" title="Previous 5">←</button>
+            <span id="repPageRange" class="pager-range">0–0 of 0</span>
+            <button type="button" id="repNextBtn" class="secondary small-btn" title="Next 5">→</button>
+          </div>
+        </div>
+        <div id="reporterTabs" class="top-list-tabs">
+          <button type="button" class="top-list-tab active" data-tab="failed">Most Failed</button>
+          <button type="button" class="top-list-tab" data-tab="low_pct">Lowest Pass % (min 10)</button>
+          <button type="button" class="top-list-tab" data-tab="volume">Highest Volume</button>
+          <button type="button" class="top-list-tab" data-tab="spf_auth">SPF Auth Failed</button>
+          <button type="button" class="top-list-tab" data-tab="spf_align">SPF Align Fail</button>
+          <button type="button" class="top-list-tab" data-tab="dkim_auth">DKIM Auth Failed</button>
+          <button type="button" class="top-list-tab" data-tab="dkim_align">DKIM Align Fail</button>
         </div>
       </div>
 
@@ -364,24 +453,32 @@
             <th>Messages</th>
             <th>Failed</th>
             <th>Pass %</th>
-            <th>SPF / DKIM Align</th>
+            <th>SPF</th>
+            <th>DKIM</th>
           </tr>
         </thead>
         <tbody id="topReportersBody"></tbody>
       </table>
     </section>
 
-    <section id="topSendersSection" class="top5-box hidden">
-      <div class="top5-header">
-        <h2>Top 5 Senders</h2>
-        <div id="senderTabs" class="top5-tabs">
-          <button type="button" class="top5-tab active" data-tab="failed">Most Failed</button>
-          <button type="button" class="top5-tab" data-tab="low_pct">Lowest Pass % (min 10)</button>
-          <button type="button" class="top5-tab" data-tab="volume">Highest Volume</button>
-          <button type="button" class="top5-tab" data-tab="spf_auth">SPF Fail</button>
-          <button type="button" class="top5-tab" data-tab="spf_align">SPF Align Fail</button>
-          <button type="button" class="top5-tab" data-tab="dkim_auth">DKIM Fail</button>
-          <button type="button" class="top5-tab" data-tab="dkim_align">DKIM Align Fail</button>
+    <section id="topSendersSection" class="top-list-box hidden">
+      <div class="top-list-header">
+        <div class="top-list-title-row">
+          <h2>Top Senders</h2>
+          <div class="pager-controls">
+            <button type="button" id="sndPrevBtn" class="secondary small-btn" title="Previous 5">←</button>
+            <span id="sndPageRange" class="pager-range">0–0 of 0</span>
+            <button type="button" id="sndNextBtn" class="secondary small-btn" title="Next 5">→</button>
+          </div>
+        </div>
+        <div id="senderTabs" class="top-list-tabs">
+          <button type="button" class="top-list-tab active" data-tab="failed">Most Failed</button>
+          <button type="button" class="top-list-tab" data-tab="low_pct">Lowest Pass % (min 10)</button>
+          <button type="button" class="top-list-tab" data-tab="volume">Highest Volume</button>
+          <button type="button" class="top-list-tab" data-tab="spf_auth">SPF Auth Failed</button>
+          <button type="button" class="top-list-tab" data-tab="spf_align">SPF Align Fail</button>
+          <button type="button" class="top-list-tab" data-tab="dkim_auth">DKIM Auth Failed</button>
+          <button type="button" class="top-list-tab" data-tab="dkim_align">DKIM Align Fail</button>
         </div>
       </div>
 
@@ -393,7 +490,8 @@
             <th>Messages</th>
             <th>Failed</th>
             <th>Pass %</th>
-            <th>SPF / DKIM Align</th>
+            <th>SPF</th>
+            <th>DKIM</th>
           </tr>
         </thead>
         <tbody id="topSendersBody"></tbody>
@@ -415,8 +513,22 @@
     <details id="reportersDetails" class="hidden">
       <summary>Reporters Table</summary>
       <div id="detailNav" class="nav-bar hidden">
-        <button id="backToOverviewBtn" class="secondary">← Back to Overview</button>
+        <button type="button" id="backToOverviewBtn" class="secondary small-btn">← Back to Overview</button>
         <span id="detailTitle" style="font-weight: 600; color: #334155;"></span>
+      </div>
+
+      <div class="table-toolbar">
+        <div class="toolbar-left">
+          <input type="text" id="reportersFilterInput" class="filter-input" placeholder="Filter reporters, IPs, domains, status...">
+          <label class="filter-checkbox-label">
+            <input type="checkbox" id="reportersOnlyFailCheckbox">
+            Only failures
+          </label>
+        </div>
+        <div class="toolbar-right">
+          <span id="reportersRowCount">0 rows</span>
+          <button type="button" id="exportReportersCsvBtn" class="secondary small-btn">Export CSV</button>
+        </div>
       </div>
 
       <table id="resultTable">
@@ -430,8 +542,22 @@
     <details id="sendersDetails" class="hidden">
       <summary>Senders Table</summary>
       <div id="senderDetailNav" class="nav-bar hidden">
-        <button id="backToSendersOverviewBtn" class="secondary">← Back to All Senders</button>
+        <button type="button" id="backToSendersOverviewBtn" class="secondary small-btn">← Back to All Senders</button>
         <span id="senderDetailTitle" style="font-weight: 600; color: #334155;"></span>
+      </div>
+
+      <div class="table-toolbar">
+        <div class="toolbar-left">
+          <input type="text" id="sendersFilterInput" class="filter-input" placeholder="Filter IP, Header From, reporter, disposition...">
+          <label class="filter-checkbox-label">
+            <input type="checkbox" id="sendersOnlyFailCheckbox">
+            Only failures
+          </label>
+        </div>
+        <div class="toolbar-right">
+          <span id="sendersRowCount">0 rows</span>
+          <button type="button" id="exportSendersCsvBtn" class="secondary small-btn">Export CSV</button>
+        </div>
       </div>
 
       <table id="sendersTable">
@@ -464,7 +590,6 @@
             <li><strong>SPF Auth vs. SPF Alignment:</strong> <em>SPF Auth</em> checks whether the sending server IP is authorized in your DNS SPF record for the hidden envelope sender (<code>Return-Path</code>). <em>SPF Alignment</em> checks whether that authenticated domain matches the visible <code>Header From</code> domain.</li>
             <li><strong>DKIM Auth vs. DKIM Alignment:</strong> <em>DKIM Auth</em> checks whether the cryptographic DKIM signature is valid and the message was not altered in transit. <em>DKIM Alignment</em> checks whether the signing domain (<code>d=</code>) matches the visible <code>Header From</code> domain.</li>
             <li><strong>Disposition (<code>none</code>, <code>quarantine</code>, <code>reject</code>):</strong> The receiving server action on DMARC failure – <code>none</code> (monitor only), <code>quarantine</code> (typically spam/junk folder), or <code>reject</code> (blocked during SMTP delivery).</li>
-            <li><strong>Pass % Color Coding:</strong> Green at <code>99%</code> and above, yellow from <code>90%</code> up to under <code>99%</code>, and red below <code>90%</code>.</li>
           </ul>
         </div>
 
@@ -479,8 +604,9 @@
 
         <div id="about_way_of_work" class="about-panel hidden">
           <ul class="info-list">
-            <li><strong>Start with Top 5 Reporters &amp; Daily Overview:</strong> Spot sudden single-day drops in <em>Daily Overview</em> and see if a receiving provider stands out in <em>Top 5 Reporters</em>. Click a reporter row to inspect its records. Reporters are only messengers – do not contact receiving providers to fix your alignment.</li>
-            <li><strong>Investigate Top 5 Senders &amp; Senders Table:</strong> Look at <code>Source IP</code> and <code>Header From</code> across all reporters. Click any IP address to look up its network owner and sort failures into three buckets:
+            <li><strong>Pass % Color Coding:</strong> DMARCpeel highlights pass rates as green at <code>98%</code> and above, yellow from <code>90%</code> up to under <code>98%</code>, and red below <code>90%</code> to help spot dips quickly.</li>
+            <li><strong>Start with Top Reporters &amp; Daily Overview:</strong> Spot sudden single-day drops in <em>Daily Overview</em> and see if a receiving provider stands out in <em>Top Reporters</em>. Click a reporter row to inspect its records. Reporters are only messengers – do not contact receiving providers to fix your alignment.</li>
+            <li><strong>Investigate Top Senders &amp; Senders Table:</strong> Look at <code>Source IP</code> and <code>Header From</code> across all reporters, sort/filter rows as needed, and export CSV if you want to work offline. Click any IP address to look up its network owner and sort failures into three buckets:
               <ul>
                 <li><strong>Legitimate Services Missing Setup (Action Required):</strong> High or recurring volume from known cloud tools (CRMs, newsletter platforms, ticketing or billing apps) where <code>DKIM Auth</code> may pass under the vendor domain but <code>DKIM Align</code> or <code>SPF Align</code> fails. Configure custom DKIM signing (CNAME/TXT) and/or update SPF for your domain in that service.</li>
                 <li><strong>Forwarding &amp; Mailing Lists (Ignore):</strong> Low-volume failures from unrelated servers when messages are auto-forwarded or modified in transit. This is normal mail behavior and does not require DNS changes.</li>
