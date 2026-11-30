@@ -18,12 +18,17 @@ document.addEventListener('DOMContentLoaded', () => {
   const dailyDetailsGrid = document.getElementById('dailyDetailsGrid');
   const warningsWrapper = document.getElementById('warningsWrapper');
   const reportersDetails = document.getElementById('reportersDetails');
-  const resultTable = document.getElementById('resultTable');
   const tableHeaderRow = document.getElementById('tableHeaderRow');
   const tableBody = document.getElementById('tableBody');
   const detailNav = document.getElementById('detailNav');
   const backToOverviewBtn = document.getElementById('backToOverviewBtn');
   const detailTitle = document.getElementById('detailTitle');
+  const sendersDetails = document.getElementById('sendersDetails');
+  const sendersHeaderRow = document.getElementById('sendersHeaderRow');
+  const sendersBody = document.getElementById('sendersBody');
+  const senderDetailNav = document.getElementById('senderDetailNav');
+  const backToSendersOverviewBtn = document.getElementById('backToSendersOverviewBtn');
+  const senderDetailTitle = document.getElementById('senderDetailTitle');
   const rawDetails = document.getElementById('rawDetails');
   const output = document.getElementById('output');
 
@@ -59,6 +64,7 @@ document.addEventListener('DOMContentLoaded', () => {
   openFileBtn.addEventListener('click', () => singleFileInput.click());
   openDirBtn.addEventListener('click', () => dirInput.click());
   backToOverviewBtn.addEventListener('click', () => renderOverviewTable());
+  backToSendersOverviewBtn.addEventListener('click', () => renderSendersOverviewTable(currentRecords));
 
   reporterTabs.addEventListener('click', (e) => {
     const btn = e.target.closest('.top5-tab');
@@ -98,15 +104,22 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function getPercentBadgeClass(pct) {
-    if (pct >= 100) return 'pass';
+    if (pct >= 99) return 'pass';
     if (pct >= 90) return 'warn';
     return 'fail';
   }
 
   function getTileClass(pct) {
-    if (pct >= 100) return 'pass-tile';
+    if (pct >= 99) return 'pass-tile';
     if (pct >= 90) return 'warn-tile';
     return 'fail-tile';
+  }
+
+  function formatIpLink(ip) {
+    if (!ip || ip === '–') return '–';
+    const cleanIp = ip.trim();
+    const url = `https://ipinfo.io/${encodeURIComponent(cleanIp)}`;
+    return `<a class="ip-link" href="${url}" target="_blank" rel="noopener noreferrer" title="Look up IP registration on ipinfo.io">${cleanIp}</a>`;
   }
 
   function formatUnixDate(unixStr) {
@@ -245,7 +258,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function sortGroupedRows(rows, activeTab) {
     if (activeTab === 'low_pct') {
       return rows
-        .filter(r => r.messages >= 10 && r.passPct < 100)
+        .filter(r => r.messages >= 10 && r.passPct < 99)
         .sort((a, b) => a.passPct - b.passPct || b.failed - a.failed);
     }
     if (activeTab === 'volume') {
@@ -264,6 +277,15 @@ document.addEventListener('DOMContentLoaded', () => {
     return rows
       .filter(r => r[field] > 0)
       .sort((a, b) => b[field] - a[field] || a.passPct - b.passPct);
+  }
+
+  function openReporterDrilldown(orgName) {
+    const data = directoryCache[orgName];
+    if (!data) return;
+    renderDetailTable(data.records, data.orgName, data.domain, true);
+    reportersDetails.classList.remove('hidden');
+    reportersDetails.open = true;
+    reportersDetails.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   function renderTopReportersTable(records) {
@@ -314,6 +336,12 @@ document.addEventListener('DOMContentLoaded', () => {
       const dkimAlignOk = item.messages > 0 ? (((item.messages - item.dkimAlignFail) / item.messages) * 100).toFixed(0) : '0';
 
       const tr = document.createElement('tr');
+      const canDrilldown = Boolean(directoryCache[item.orgName]);
+      if (canDrilldown) {
+        tr.className = 'clickable-row';
+        tr.title = 'Click to inspect this reporter in Reporters Table';
+        tr.addEventListener('click', () => openReporterDrilldown(item.orgName));
+      }
       tr.innerHTML = `
         <td><strong>${item.orgName}</strong></td>
         <td><strong>${item.messages}</strong></td>
@@ -325,13 +353,14 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function renderTopSendersTable(records) {
+  function groupSenders(records) {
     const grouped = new Map();
 
     records.forEach(r => {
       const key = `${r.sourceIp}|${r.headerFrom}`;
       if (!grouped.has(key)) {
         grouped.set(key, {
+          key,
           sourceIp: r.sourceIp,
           headerFrom: r.headerFrom,
           messages: 0,
@@ -340,7 +369,8 @@ document.addEventListener('DOMContentLoaded', () => {
           spfAuthFail: 0,
           spfAlignFail: 0,
           dkimAuthFail: 0,
-          dkimAlignFail: 0
+          dkimAlignFail: 0,
+          records: []
         });
       }
       const g = grouped.get(key);
@@ -353,13 +383,17 @@ document.addEventListener('DOMContentLoaded', () => {
       if (r.spfAligned !== 'pass') g.spfAlignFail += c;
       if (r.rawDkimResult !== 'pass') g.dkimAuthFail += c;
       if (r.dkimAligned !== 'pass') g.dkimAlignFail += c;
+      g.records.push(r);
     });
 
-    const rows = Array.from(grouped.values()).map(g => ({
+    return Array.from(grouped.values()).map(g => ({
       ...g,
       passPct: g.messages > 0 ? (g.passed / g.messages) * 100 : 0
     }));
+  }
 
+  function renderTopSendersTable(records) {
+    const rows = groupSenders(records);
     const top5 = sortGroupedRows(rows, activeSenderTab).slice(0, 5);
     topSendersBody.innerHTML = '';
 
@@ -375,7 +409,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td class="mono"><strong>${item.sourceIp}</strong></td>
+        <td class="mono"><strong>${formatIpLink(item.sourceIp)}</strong></td>
         <td class="mono">${item.headerFrom}</td>
         <td><strong>${item.messages}</strong></td>
         <td>${item.failed}</td>
@@ -383,6 +417,92 @@ document.addEventListener('DOMContentLoaded', () => {
         <td class="mono">SPF ${spfAlignOk}% / DKIM ${dkimAlignOk}%</td>
       `;
       topSendersBody.appendChild(tr);
+    });
+  }
+
+  function renderSenderDetail(senderRow) {
+    senderDetailNav.classList.remove('hidden');
+    senderDetailTitle.textContent = `Sender: ${senderRow.sourceIp} (${senderRow.headerFrom})`;
+
+    const byReporter = new Map();
+    senderRow.records.forEach(rec => {
+      const org = rec.orgName || 'Unknown Reporter';
+      if (!byReporter.has(org)) {
+        byReporter.set(org, { orgName: org, messages: 0, passed: 0, dispositions: new Set() });
+      }
+      const entry = byReporter.get(org);
+      const c = rec.count || 0;
+      entry.messages += c;
+      if (rec.dmarcPassed === 'pass') entry.passed += c;
+      if (rec.disposition) entry.dispositions.add(rec.disposition);
+    });
+
+    sendersHeaderRow.innerHTML = `
+      <th>Reporter (Org)</th>
+      <th>Messages</th>
+      <th>Pass %</th>
+      <th>Dispositions</th>
+    `;
+    sendersBody.innerHTML = '';
+
+    Array.from(byReporter.values())
+      .sort((a, b) => b.messages - a.messages)
+      .forEach(entry => {
+        const pct = entry.messages > 0 ? (entry.passed / entry.messages) * 100 : 0;
+        const badgeCls = getPercentBadgeClass(pct);
+        const dispBadges = Array.from(entry.dispositions).map(d => createBadge(d)).join(' ');
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td><strong>${entry.orgName}</strong></td>
+          <td><strong>${entry.messages}</strong></td>
+          <td><span class="badge ${badgeCls}">${pct.toFixed(1)}%</span></td>
+          <td>${dispBadges || '–'}</td>
+        `;
+        sendersBody.appendChild(tr);
+      });
+  }
+
+  function renderSendersOverviewTable(records) {
+    senderDetailNav.classList.add('hidden');
+    sendersHeaderRow.innerHTML = `
+      <th>Source IP</th>
+      <th>Header From</th>
+      <th>Messages</th>
+      <th>Failed</th>
+      <th>Pass %</th>
+      <th>SPF / DKIM Align</th>
+    `;
+    sendersBody.innerHTML = '';
+
+    const rows = groupSenders(records).sort((a, b) => b.messages - a.messages || compareIPs(a.sourceIp, b.sourceIp));
+
+    if (rows.length === 0) {
+      sendersBody.innerHTML = `<tr><td colspan="6" style="color:#64748b;">No sender records available.</td></tr>`;
+      return;
+    }
+
+    rows.forEach(item => {
+      const badgeCls = getPercentBadgeClass(item.passPct);
+      const spfAlignOk = item.messages > 0 ? (((item.messages - item.spfAlignFail) / item.messages) * 100).toFixed(0) : '0';
+      const dkimAlignOk = item.messages > 0 ? (((item.messages - item.dkimAlignFail) / item.messages) * 100).toFixed(0) : '0';
+
+      const tr = document.createElement('tr');
+      tr.className = 'clickable-row';
+      tr.title = 'Click to see reporters for this sender';
+      tr.innerHTML = `
+        <td class="mono"><strong>${formatIpLink(item.sourceIp)}</strong></td>
+        <td class="mono">${item.headerFrom}</td>
+        <td><strong>${item.messages}</strong></td>
+        <td>${item.failed}</td>
+        <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
+        <td class="mono">SPF ${spfAlignOk}% / DKIM ${dkimAlignOk}%</td>
+      `;
+      tr.addEventListener('click', (e) => {
+        if (e.target.closest('a.ip-link')) return;
+        renderSenderDetail(item);
+      });
+      sendersBody.appendChild(tr);
     });
   }
 
@@ -413,7 +533,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }).join('');
 
     const containerWidth = dailyInlineSection.clientWidth || Math.min(window.innerWidth - 32, 1280);
-    const tileFullWidth = 88 + 8; // tile width + flex gap
+    const tileFullWidth = 88 + 8;
     const tilesPerRow = Math.max(1, Math.floor((containerWidth - 48) / tileFullWidth));
     const maxInlineTiles = tilesPerRow * 3;
 
@@ -660,7 +780,7 @@ document.addEventListener('DOMContentLoaded', () => {
     sortedRecords.forEach(rec => {
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td class="mono"><strong>${rec.sourceIp}</strong></td>
+        <td class="mono"><strong>${formatIpLink(rec.sourceIp)}</strong></td>
         <td><strong>${rec.count}</strong></td>
         <td class="mono">${rec.headerFrom}</td>
         <td>${createBadge(rec.disposition)}</td>
@@ -683,6 +803,7 @@ document.addEventListener('DOMContentLoaded', () => {
     topSendersSection.classList.add('hidden');
     dailyInlineSection.classList.add('hidden');
     dailyDetails.classList.add('hidden');
+    sendersDetails.classList.add('hidden');
 
     try {
       fileInfo.textContent = `Processing file: ${file.name}...`;
@@ -707,196 +828,27 @@ document.addEventListener('DOMContentLoaded', () => {
       const endDate = formatUnixDate(endTs);
       const dayKey = unixToUtcDay(beginTs);
 
+      directoryCache = {
+        [orgName]: {
+          orgName,
+          domain,
+          fileCount: 1,
+          totalMessages: 0,
+          passMessages: 0,
+          records: []
+        }
+      };
+
       const records = Array.from(xmlDoc.getElementsByTagName('record')).map(r => parseRecordNode(r, orgName, dayKey));
+      records.forEach(rec => {
+        directoryCache[orgName].totalMessages += rec.count;
+        if (rec.dmarcPassed === 'pass') directoryCache[orgName].passMessages += rec.count;
+        directoryCache[orgName].records.push(rec);
+      });
+
       currentRecords = records;
       currentDailyMap = new Map();
       if (dayKey) {
         const dayStats = { total: 0, passed: 0 };
         records.forEach(rec => {
-          dayStats.total += rec.count;
-          if (rec.dmarcPassed === 'pass') dayStats.passed += rec.count;
-        });
-        currentDailyMap.set(dayKey, dayStats);
-      }
-
-      const metrics = computeMetrics(records);
-
-      renderDetailTable(records, orgName, domain, false);
-      renderTopReportersTable(records);
-      renderTopSendersTable(records);
-      renderDailyOverview(currentDailyMap);
-
-      reportersDetails.classList.remove('hidden');
-      reportersDetails.open = true;
-
-      summarySection.innerHTML = `
-        <div class="summary-item"><strong>Reporter / Domain</strong><span>${orgName}</span><div class="summary-sub">${domain} · ${metrics.total} msgs</div></div>
-        <div class="summary-item"><strong>DMARC Pass</strong><span><span class="badge ${getPercentBadgeClass(metrics.dmarcPct)}">${metrics.dmarcPct.toFixed(1)}%</span></span><div class="summary-sub">${metrics.dispText}</div></div>
-        <div class="summary-item"><strong>SPF Auth / Align</strong><span>${metrics.spfAuthPct.toFixed(1)}% / ${metrics.spfAlignPct.toFixed(1)}%</span><div class="summary-sub">auth / aligned</div></div>
-        <div class="summary-item"><strong>DKIM Auth / Align</strong><span>${metrics.dkimAuthPct.toFixed(1)}% / ${metrics.dkimAlignPct.toFixed(1)}%</span><div class="summary-sub">${beginDate} – ${endDate}</div></div>
-      `;
-      summarySection.classList.remove('hidden');
-      topReportersSection.classList.remove('hidden');
-      topSendersSection.classList.remove('hidden');
-      fileInfo.textContent = `Showing report from: ${file.name}`;
-    } catch (err) {
-      fileInfo.textContent = `Error: ${err.message}`;
-    } finally {
-      singleFileInput.value = '';
-    }
-  });
-
-  dirInput.addEventListener('change', async (event) => {
-    const files = Array.from(event.target.files).filter(file => {
-      const name = file.name.toLowerCase();
-      return name.endsWith('.xml') || name.endsWith('.gz') || name.endsWith('.zip') || name.endsWith('.eml') || name.endsWith('.msg');
-    });
-
-    if (files.length === 0) {
-      fileInfo.textContent = 'No valid DMARC report files found in the selected directory.';
-      return;
-    }
-
-    rawDetails.classList.add('hidden');
-    fileInfo.textContent = `Found ${files.length} files in directory. Processing...`;
-
-    directoryCache = {};
-    currentRecords = [];
-    currentDailyMap = new Map();
-    let successfulFiles = 0;
-    let minTimestamp = Infinity;
-    let maxTimestamp = -Infinity;
-    const failedFiles = [];
-
-    for (const file of files) {
-      try {
-        const rawXmlText = await extractXmlFromFile(file);
-        const parser = new DOMParser();
-        const xmlDoc = parser.parseFromString(rawXmlText, 'application/xml');
-        if (xmlDoc.getElementsByTagName('parsererror').length > 0) {
-          throw new Error('XML Parser Error: Malformed XML');
-        }
-
-        const meta = xmlDoc.getElementsByTagName('report_metadata')[0];
-        const policy = xmlDoc.getElementsByTagName('policy_published')[0];
-        const dateRange = meta ? meta.getElementsByTagName('date_range')[0] : null;
-
-        const orgName = getText(meta, 'org_name', 'Unknown Reporter');
-        const domain = getText(policy, 'domain', '');
-
-        const beginTs = parseInt(getText(dateRange, 'begin', '0'), 10);
-        const endTs = parseInt(getText(dateRange, 'end', '0'), 10);
-        if (!isNaN(beginTs) && beginTs > 0 && beginTs < minTimestamp) minTimestamp = beginTs;
-        if (!isNaN(endTs) && endTs > 0 && endTs > maxTimestamp) maxTimestamp = endTs;
-
-        const dayKey = unixToUtcDay(beginTs);
-
-        if (!directoryCache[orgName]) {
-          directoryCache[orgName] = { orgName, domain, fileCount: 0, totalMessages: 0, passMessages: 0, records: [] };
-        }
-        directoryCache[orgName].fileCount++;
-
-        const records = Array.from(xmlDoc.getElementsByTagName('record')).map(r => parseRecordNode(r, orgName, dayKey));
-        records.forEach(rec => {
-          currentRecords.push(rec);
-          directoryCache[orgName].totalMessages += rec.count;
-          if (rec.dmarcPassed === 'pass') {
-            directoryCache[orgName].passMessages += rec.count;
-          }
-          directoryCache[orgName].records.push(rec);
-
-          if (dayKey) {
-            if (!currentDailyMap.has(dayKey)) {
-              currentDailyMap.set(dayKey, { total: 0, passed: 0 });
-            }
-            const dEntry = currentDailyMap.get(dayKey);
-            dEntry.total += rec.count;
-            if (rec.dmarcPassed === 'pass') dEntry.passed += rec.count;
-          }
-        });
-
-        successfulFiles++;
-      } catch (e) {
-        failedFiles.push({ name: file.webkitRelativePath || file.name, error: e.message });
-      }
-    }
-
-    const metrics = computeMetrics(currentRecords);
-    renderOverviewTable();
-    renderTopReportersTable(currentRecords);
-    renderTopSendersTable(currentRecords);
-    renderDailyOverview(currentDailyMap);
-
-    const rangeStr = (minTimestamp !== Infinity && maxTimestamp !== -Infinity)
-      ? `${formatUnixDate(minTimestamp)} – ${formatUnixDate(maxTimestamp)}`
-      : 'Not available';
-
-    summarySection.innerHTML = `
-      <div class="summary-item"><strong>Files / Messages</strong><span>${successfulFiles} ok · ${failedFiles.length} fail</span><div class="summary-sub">${metrics.total} msgs · ${Object.keys(directoryCache).length} reporters</div></div>
-      <div class="summary-item"><strong>DMARC Pass</strong><span><span class="badge ${getPercentBadgeClass(metrics.dmarcPct)}">${metrics.dmarcPct.toFixed(1)}%</span></span><div class="summary-sub">${metrics.dispText}</div></div>
-      <div class="summary-item"><strong>SPF Auth / Align</strong><span>${metrics.spfAuthPct.toFixed(1)}% / ${metrics.spfAlignPct.toFixed(1)}%</span><div class="summary-sub">auth / aligned</div></div>
-      <div class="summary-item"><strong>DKIM Auth / Align</strong><span>${metrics.dkimAuthPct.toFixed(1)}% / ${metrics.dkimAlignPct.toFixed(1)}%</span><div class="summary-sub">${rangeStr}</div></div>
-    `;
-    summarySection.classList.remove('hidden');
-
-    topReportersSection.classList.remove('hidden');
-    topSendersSection.classList.remove('hidden');
-    reportersDetails.classList.remove('hidden');
-    reportersDetails.open = false;
-
-    if (failedFiles.length > 0) {
-      warningsWrapper.className = 'warnings-container';
-      warningsWrapper.innerHTML = `
-        <details style="margin-top: 0;">
-          <summary>${failedFiles.length} file(s) failed to load (Click to inspect details)</summary>
-          <div class="warnings-list">
-            ${failedFiles.map(f => `<div><strong>${f.name}:</strong> ${f.error}</div>`).join('')}
-          </div>
-        </details>
-      `;
-      warningsWrapper.classList.remove('hidden');
-    } else {
-      warningsWrapper.classList.add('hidden');
-    }
-
-    fileInfo.textContent = `Directory analysis complete: ${successfulFiles} loaded, ${failedFiles.length} failed.`;
-    dirInput.value = '';
-  });
-
-  function renderOverviewTable() {
-    detailNav.classList.add('hidden');
-    tableHeaderRow.innerHTML = `
-      <th>Reporter (Org)</th>
-      <th>Reports</th>
-      <th>Total Messages</th>
-      <th>Volume Share</th>
-      <th>DMARC Pass %</th>
-    `;
-    tableBody.innerHTML = '';
-
-    const totalGlobalMessages = Object.values(directoryCache).reduce((sum, d) => sum + d.totalMessages, 0);
-
-    Object.keys(directoryCache).forEach(org => {
-      const data = directoryCache[org];
-      const share = totalGlobalMessages > 0 ? ((data.totalMessages / totalGlobalMessages) * 100).toFixed(1) : '0.0';
-      const passPercent = data.totalMessages > 0 ? (data.passMessages / data.totalMessages) * 100 : 0;
-      const passBadgeClass = getPercentBadgeClass(passPercent);
-
-      const tr = document.createElement('tr');
-      tr.className = 'clickable-row';
-      tr.innerHTML = `
-        <td><strong>${org}</strong></td>
-        <td>${data.fileCount}</td>
-        <td><strong>${data.totalMessages}</strong></td>
-        <td>${share}%</td>
-        <td><span class="badge ${passBadgeClass}">${passPercent.toFixed(1)}%</span></td>
-      `;
-
-      tr.addEventListener('click', () => {
-        renderDetailTable(data.records, data.orgName, data.domain, true);
-      });
-
-      tableBody.appendChild(tr);
-    });
-  }
-});
+          dayStats.
