@@ -228,10 +228,26 @@ document.addEventListener('DOMContentLoaded', () => {
     return { ok: false, reason: 'No valid DMARC XML extracted', meta };
   }
 
+  function resolveMsgReaderCtor() {
+    const candidates = [
+      window.MsgReader,
+      window.MSGReader,
+      window.msgreader
+    ];
+    for (const cand of candidates) {
+      if (typeof cand === 'function') return cand;
+      if (cand && typeof cand.default === 'function') return cand.default;
+    }
+    return null;
+  }
+
   function tryMsgReaderFallback(arrayBuffer) {
-    const MsgReaderCtor = window.MsgReader || (window.MSGReader && window.MSGReader.default);
+    const MsgReaderCtor = resolveMsgReaderCtor();
     if (!MsgReaderCtor) {
-      return { ok: false, msgSummary: 'MsgReader not loaded' };
+      const reason = window.__msgreaderLoadError
+        ? 'MsgReader script failed to load (network/blocker)'
+        : 'MsgReader global not found on window';
+      return { ok: false, msgSummary: reason };
     }
 
     try {
@@ -490,7 +506,7 @@ document.addEventListener('DOMContentLoaded', () => {
       warningsWrapper.className = 'warnings-container';
       warningsWrapper.innerHTML = `
         <details style="margin-top: 0;">
-          <summary>▾ ${failedFiles.length} file(s) failed to load (Click to inspect details)</summary>
+          <summary>${failedFiles.length} file(s) failed to load (Click to inspect details)</summary>
           <div class="warnings-list">
             ${failedFiles.map(f => `<div><strong>${f.name}:</strong> ${f.error}</div>`).join('')}
           </div>
