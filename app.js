@@ -39,6 +39,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const detailTitle = document.getElementById('detailTitle');
   const reportersFilterInput = document.getElementById('reportersFilterInput');
   const reportersOnlyFailCheckbox = document.getElementById('reportersOnlyFailCheckbox');
+  const reportersDayChip = document.getElementById('reportersDayChip');
   const reportersRowCount = document.getElementById('reportersRowCount');
 
   const sendersDetails = document.getElementById('sendersDetails');
@@ -48,6 +49,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const senderDetailTitle = document.getElementById('senderDetailTitle');
   const sendersFilterInput = document.getElementById('sendersFilterInput');
   const sendersOnlyFailCheckbox = document.getElementById('sendersOnlyFailCheckbox');
+  const sendersDayChip = document.getElementById('sendersDayChip');
   const sendersRowCount = document.getElementById('sendersRowCount');
 
   const rawDetails = document.getElementById('rawDetails');
@@ -57,6 +59,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let directoryCache = {};
   let currentRecords = [];
   let currentDailyMap = new Map();
+  let selectedDay = null;
 
   let activeReporterTab = 'failed';
   let reporterPage = 0;
@@ -190,6 +193,60 @@ document.addEventListener('DOMContentLoaded', () => {
   sendersFilterInput.addEventListener('input', () => renderSendersTable());
   sendersOnlyFailCheckbox.addEventListener('change', () => renderSendersTable());
 
+  function toggleDayFilter(day) {
+    selectedDay = (selectedDay === day) ? null : day;
+    if (sendersTableState.mode === 'detail' && sendersTableState.senderRow) {
+      const updated = groupSenders(currentRecords).find(g => g.key === sendersTableState.senderRow.key);
+      if (updated) sendersTableState.senderRow = updated;
+    }
+    updateDayFilterChips();
+    renderDailyOverview(currentDailyMap);
+    renderReportersTable();
+    renderSendersTable();
+  }
+
+  function clearDayFilter() {
+    if (!selectedDay) return;
+    selectedDay = null;
+    if (sendersTableState.mode === 'detail' && sendersTableState.senderRow) {
+      const updated = groupSenders(currentRecords).find(g => g.key === sendersTableState.senderRow.key);
+      if (updated) sendersTableState.senderRow = updated;
+    }
+    updateDayFilterChips();
+    renderDailyOverview(currentDailyMap);
+    renderReportersTable();
+    renderSendersTable();
+  }
+
+  function bindDayTileClicks(containerEl) {
+    containerEl.querySelectorAll('.day-tile').forEach(tile => {
+      tile.addEventListener('click', () => {
+        const day = tile.dataset.day;
+        if (day) toggleDayFilter(day);
+      });
+    });
+  }
+
+  function updateDayFilterChips() {
+    const chips = [reportersDayChip, sendersDayChip];
+    chips.forEach(chip => {
+      if (!selectedDay) {
+        chip.classList.add('hidden');
+        chip.innerHTML = '';
+      } else {
+        chip.classList.remove('hidden');
+        chip.innerHTML = `<span>Day: ${selectedDay}</span><button type="button" class="day-filter-clear" title="Clear day filter">×</button>`;
+        const btn = chip.querySelector('.day-filter-clear');
+        if (btn) {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            clearDayFilter();
+          });
+        }
+      }
+    });
+  }
+
   window.addEventListener('resize', () => {
     if (currentDailyMap.size > 0) {
       renderDailyOverview(currentDailyMap);
@@ -223,10 +280,6 @@ document.addEventListener('DOMContentLoaded', () => {
     return 'fail-tile';
   }
 
-  function isSubTab(tab) {
-    return tab === 'spf_auth' || tab === 'spf_align' || tab === 'dkim_auth' || tab === 'dkim_align';
-  }
-
   function getSubTabMeta(tab) {
     const map = {
       spf_auth: { field: 'spfAuthFail', label: 'SPF Auth Fail', highlight: 'spfAuth' },
@@ -255,11 +308,26 @@ document.addEventListener('DOMContentLoaded', () => {
     return `${authHtml} / ${alignHtml}`;
   }
 
-  function formatIpLink(ip) {
+  function formatIpWithLookup(ip) {
     if (!ip || ip === '–') return '–';
     const cleanIp = ip.trim();
     const url = `https://ipinfo.io/${encodeURIComponent(cleanIp)}`;
-    return `<a class="ip-link" href="${url}" target="_blank" rel="noopener noreferrer" title="Look up IP registration on ipinfo.io">${cleanIp}</a>`;
+    return `${cleanIp}<a class="ip-lookup-link" href="${url}" target="_blank" rel="noopener noreferrer" title="Look up IP on ipinfo.io">[ipinfo]</a>`;
+  }
+
+  function extractReasonText(policyEval, dmarcPassed) {
+    if (!policyEval || dmarcPassed === 'pass') return '–';
+    const reasonNodes = Array.from(policyEval.getElementsByTagName('reason'));
+    if (reasonNodes.length === 0) return '–';
+    const parts = reasonNodes.map(rn => {
+      const rType = getText(rn, 'type', '');
+      const rComment = getText(rn, 'comment', '');
+      if (rType && rComment && rComment !== '–') return `${rType} (${rComment})`;
+      if (rType && rType !== '–') return rType;
+      if (rComment && rComment !== '–') return rComment;
+      return '';
+    }).filter(Boolean);
+    return parts.length > 0 ? parts.join('; ') : '–';
   }
 
   function formatUnixDate(unixStr) {
@@ -338,6 +406,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const spfAligned = getText(policyEval, 'spf', 'fail').toLowerCase();
     const dkimAligned = getText(policyEval, 'dkim', 'fail').toLowerCase();
     const dmarcPassed = (dkimAligned === 'pass' || spfAligned === 'pass') ? 'pass' : 'fail';
+    const reason = extractReasonText(policyEval, dmarcPassed);
 
     const headerFrom = getText(identifiers, 'header_from');
 
@@ -359,6 +428,7 @@ document.addEventListener('DOMContentLoaded', () => {
       headerFrom,
       disposition,
       dmarcPassed,
+      reason,
       rawSpfResult,
       spfAligned,
       rawDkimResult,
@@ -375,6 +445,7 @@ document.addEventListener('DOMContentLoaded', () => {
         rec.headerFrom,
         rec.disposition,
         rec.dmarcPassed,
+        rec.reason,
         rec.rawSpfResult,
         rec.spfAligned,
         rec.rawDkimResult,
@@ -480,6 +551,16 @@ document.addEventListener('DOMContentLoaded', () => {
     reportersDetails.classList.remove('hidden');
     reportersDetails.open = true;
     reportersDetails.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function openSenderDrilldown(senderKey) {
+    const senderRow = groupSenders(currentRecords).find(g => g.key === senderKey);
+    if (!senderRow) return;
+    setSendersDetailMode(senderRow);
+    renderSendersTable();
+    sendersDetails.classList.remove('hidden');
+    sendersDetails.open = true;
+    sendersDetails.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   function renderTopListHeader(theadEl, firstCols, activeTab) {
@@ -665,10 +746,17 @@ document.addEventListener('DOMContentLoaded', () => {
       const failedHtml = activeSenderTab === 'failed' ? `<strong>${item.failed}</strong>` : `${item.failed}`;
 
       const tr = document.createElement('tr');
+      tr.className = 'clickable-row';
+      tr.title = 'Click to inspect reporters for this sender in Senders Table';
+      tr.addEventListener('click', (e) => {
+        if (e.target.closest('a.ip-lookup-link')) return;
+        openSenderDrilldown(item.key);
+      });
+
       if (subMeta) {
         const subFailVal = item[subMeta.field];
         tr.innerHTML = `
-          <td class="mono"><strong>${formatIpLink(item.sourceIp)}</strong></td>
+          <td class="mono"><strong>${formatIpWithLookup(item.sourceIp)}</strong></td>
           <td class="mono">${item.headerFrom}</td>
           <td>${item.messages}</td>
           <td><strong>${subFailVal}</strong></td>
@@ -679,7 +767,7 @@ document.addEventListener('DOMContentLoaded', () => {
         `;
       } else {
         tr.innerHTML = `
-          <td class="mono"><strong>${formatIpLink(item.sourceIp)}</strong></td>
+          <td class="mono"><strong>${formatIpWithLookup(item.sourceIp)}</strong></td>
           <td class="mono">${item.headerFrom}</td>
           <td>${messagesHtml}</td>
           <td>${failedHtml}</td>
@@ -719,23 +807,32 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (reportersTableState.mode === 'overview') {
       detailNav.classList.add('hidden');
-      const totalGlobalMessages = Object.values(directoryCache).reduce((sum, d) => sum + d.totalMessages, 0);
+      const totalGlobalMessages = Object.values(directoryCache).reduce((sum, d) => {
+        const recs = selectedDay ? d.records.filter(r => r.dayKey === selectedDay) : d.records;
+        return sum + recs.reduce((s, r) => s + (r.count || 0), 0);
+      }, 0);
 
-      let rows = Object.keys(directoryCache).map(org => {
-        const data = directoryCache[org];
-        const share = totalGlobalMessages > 0 ? (data.totalMessages / totalGlobalMessages) * 100 : 0;
-        const passPct = data.totalMessages > 0 ? (data.passMessages / data.totalMessages) * 100 : 0;
-        const failed = Math.max(0, data.totalMessages - data.passMessages);
-        return {
-          orgName: org,
-          fileCount: data.fileCount,
-          totalMessages: data.totalMessages,
-          failed,
-          share,
-          passPct,
-          data
-        };
-      });
+      let rows = Object.keys(directoryCache)
+        .map(org => {
+          const data = directoryCache[org];
+          const dayRecs = selectedDay ? data.records.filter(r => r.dayKey === selectedDay) : data.records;
+          const totalMessages = dayRecs.reduce((s, r) => s + (r.count || 0), 0);
+          const passMessages = dayRecs.reduce((s, r) => s + (r.dmarcPassed === 'pass' ? (r.count || 0) : 0), 0);
+          if (selectedDay && totalMessages === 0) return null;
+          const share = totalGlobalMessages > 0 ? (totalMessages / totalGlobalMessages) * 100 : 0;
+          const passPct = totalMessages > 0 ? (passMessages / totalMessages) * 100 : 0;
+          const failed = Math.max(0, totalMessages - passMessages);
+          return {
+            orgName: org,
+            fileCount: data.fileCount,
+            totalMessages,
+            failed,
+            share,
+            passPct,
+            data
+          };
+        })
+        .filter(Boolean);
 
       if (onlyFail) {
         rows = rows.filter(r => r.failed > 0 || r.passPct < 100);
@@ -797,7 +894,10 @@ document.addEventListener('DOMContentLoaded', () => {
       reportersRowCount.textContent = `${rows.length} row${rows.length === 1 ? '' : 's'}`;
     } else {
       detailNav.classList.remove('hidden');
-      let rows = aggregateRecords(reportersTableState.records);
+      const baseRecords = selectedDay
+        ? reportersTableState.records.filter(r => r.dayKey === selectedDay)
+        : reportersTableState.records;
+      let rows = aggregateRecords(baseRecords);
 
       if (onlyFail) {
         rows = rows.filter(r =>
@@ -814,6 +914,7 @@ document.addEventListener('DOMContentLoaded', () => {
           r.headerFrom.toLowerCase().includes(query) ||
           r.disposition.toLowerCase().includes(query) ||
           r.dmarcPassed.toLowerCase().includes(query) ||
+          r.reason.toLowerCase().includes(query) ||
           r.rawSpfResult.toLowerCase().includes(query) ||
           r.spfAligned.toLowerCase().includes(query) ||
           r.rawDkimResult.toLowerCase().includes(query) ||
@@ -829,6 +930,7 @@ document.addEventListener('DOMContentLoaded', () => {
         { label: 'Header From', key: 'headerFrom', sortable: true },
         { label: 'Disposition', key: 'disposition', sortable: true },
         { label: 'DMARC', key: 'dmarcPassed', sortable: true },
+        { label: 'Reason', key: 'reason', sortable: true },
         { label: 'SPF', key: 'rawSpfResult', sortable: true },
         { label: 'SPF Alignment', key: 'spfAligned', sortable: true },
         { label: 'DKIM', key: 'rawDkimResult', sortable: true },
@@ -842,7 +944,7 @@ document.addEventListener('DOMContentLoaded', () => {
           reportersTableState.sortDir = reportersTableState.sortDir === 'asc' ? 'desc' : 'asc';
         } else {
           reportersTableState.sortKey = key;
-          reportersTableState.sortDir = (key === 'sourceIp' || key === 'headerFrom') ? 'asc' : 'desc';
+          reportersTableState.sortDir = (key === 'sourceIp' || key === 'headerFrom' || key === 'reason') ? 'asc' : 'desc';
         }
         renderReportersTable();
       });
@@ -851,16 +953,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
       tableBody.innerHTML = '';
       if (rows.length === 0) {
-        tableBody.innerHTML = `<tr><td colspan="9" style="color:#64748b;">No matching records.</td></tr>`;
+        tableBody.innerHTML = `<tr><td colspan="10" style="color:#64748b;">No matching records.</td></tr>`;
       } else {
         rows.forEach(rec => {
           const tr = document.createElement('tr');
           tr.innerHTML = `
-            <td class="mono"><strong>${formatIpLink(rec.sourceIp)}</strong></td>
+            <td class="mono"><strong>${formatIpWithLookup(rec.sourceIp)}</strong></td>
             <td><strong>${rec.count}</strong></td>
             <td class="mono">${rec.headerFrom}</td>
             <td>${createBadge(rec.disposition)}</td>
             <td>${createBadge(rec.dmarcPassed)}</td>
+            <td class="reason-text">${rec.reason || '–'}</td>
             <td>${createBadge(rec.rawSpfResult)}</td>
             <td>${createBadge(rec.spfAligned)}</td>
             <td>${createBadge(rec.rawDkimResult)}</td>
@@ -897,7 +1000,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (sendersTableState.mode === 'overview') {
       senderDetailNav.classList.add('hidden');
-      let rows = groupSenders(currentRecords);
+      const sourceRecs = selectedDay
+        ? currentRecords.filter(r => r.dayKey === selectedDay)
+        : currentRecords;
+      let rows = groupSenders(sourceRecs);
 
       if (onlyFail) {
         rows = rows.filter(r => r.failed > 0 || r.passPct < 100);
@@ -947,7 +1053,7 @@ document.addEventListener('DOMContentLoaded', () => {
           tr.className = 'clickable-row';
           tr.title = 'Click to see reporters for this sender';
           tr.innerHTML = `
-            <td class="mono"><strong>${formatIpLink(item.sourceIp)}</strong></td>
+            <td class="mono"><strong>${formatIpWithLookup(item.sourceIp)}</strong></td>
             <td class="mono">${item.headerFrom}</td>
             <td><strong>${item.messages}</strong></td>
             <td>${item.failed}</td>
@@ -956,7 +1062,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <td class="metric-plain">${item.dkimText}</td>
           `;
           tr.addEventListener('click', (e) => {
-            if (e.target.closest('a.ip-link')) return;
+            if (e.target.closest('a.ip-lookup-link')) return;
             setSendersDetailMode(item);
             renderSendersTable();
           });
@@ -970,7 +1076,11 @@ document.addEventListener('DOMContentLoaded', () => {
       const senderRow = sendersTableState.senderRow;
       const byReporter = new Map();
 
-      (senderRow ? senderRow.records : []).forEach(rec => {
+      const recs = (senderRow ? senderRow.records : []).filter(rec =>
+        !selectedDay || rec.dayKey === selectedDay
+      );
+
+      recs.forEach(rec => {
         const org = rec.orgName || 'Unknown Reporter';
         if (!byReporter.has(org)) {
           byReporter.set(org, {
@@ -978,7 +1088,8 @@ document.addEventListener('DOMContentLoaded', () => {
             messages: 0,
             passed: 0,
             failed: 0,
-            dispositions: new Set()
+            dispositions: new Set(),
+            reasons: new Set()
           });
         }
         const entry = byReporter.get(org);
@@ -987,17 +1098,20 @@ document.addEventListener('DOMContentLoaded', () => {
         if (rec.dmarcPassed === 'pass') entry.passed += c;
         else entry.failed += c;
         if (rec.disposition) entry.dispositions.add(rec.disposition);
+        if (rec.reason && rec.reason !== '–') entry.reasons.add(rec.reason);
       });
 
       let rows = Array.from(byReporter.values()).map(entry => {
         const dispList = Array.from(entry.dispositions);
+        const reasonList = Array.from(entry.reasons);
         return {
           orgName: entry.orgName,
           messages: entry.messages,
           failed: entry.failed,
           passPct: entry.messages > 0 ? (entry.passed / entry.messages) * 100 : 0,
           dispText: dispList.join(', ') || '–',
-          dispBadges: dispList.map(d => createBadge(d)).join(' ') || '–'
+          dispBadges: dispList.map(d => createBadge(d)).join(' ') || '–',
+          reasonText: reasonList.join('; ') || '–'
         };
       });
 
@@ -1007,7 +1121,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (query) {
         rows = rows.filter(r =>
           r.orgName.toLowerCase().includes(query) ||
-          r.dispText.toLowerCase().includes(query)
+          r.dispText.toLowerCase().includes(query) ||
+          r.reasonText.toLowerCase().includes(query)
         );
       }
 
@@ -1017,7 +1132,8 @@ document.addEventListener('DOMContentLoaded', () => {
         { label: 'Reporter (Org)', key: 'orgName', sortable: true },
         { label: 'Messages', key: 'messages', sortable: true },
         { label: 'Pass %', key: 'passPct', sortable: true },
-        { label: 'Dispositions', key: 'dispText', sortable: true }
+        { label: 'Dispositions', key: 'dispText', sortable: true },
+        { label: 'Reason', key: 'reasonText', sortable: true }
       ];
 
       const thead = document.querySelector('#sendersTable thead');
@@ -1036,7 +1152,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       sendersBody.innerHTML = '';
       if (rows.length === 0) {
-        sendersBody.innerHTML = `<tr><td colspan="4" style="color:#64748b;">No matching reporters for this sender.</td></tr>`;
+        sendersBody.innerHTML = `<tr><td colspan="5" style="color:#64748b;">No matching reporters for this sender.</td></tr>`;
       } else {
         rows.forEach(entry => {
           const badgeCls = getPercentBadgeClass(entry.passPct);
@@ -1046,6 +1162,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <td><strong>${entry.messages}</strong></td>
             <td><span class="badge ${badgeCls}">${entry.passPct.toFixed(1)}%</span></td>
             <td>${entry.dispBadges}</td>
+            <td class="reason-text">${entry.reasonText}</td>
           `;
           sendersBody.appendChild(tr);
         });
@@ -1072,8 +1189,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const pct = stats.total > 0 ? (stats.passed / stats.total) * 100 : 0;
       const tileCls = getTileClass(pct);
       const badgeCls = getPercentBadgeClass(pct);
+      const selectedCls = selectedDay === day ? ' selected-day' : '';
       return `
-        <div class="day-tile ${tileCls}" title="${day}: ${stats.passed}/${stats.total} passed (${pct.toFixed(1)}%)">
+        <div class="day-tile ${tileCls}${selectedCls}" data-day="${day}" title="${day}: ${stats.passed}/${stats.total} passed (${pct.toFixed(1)}%) – Click to filter tables">
           <div class="day-date">${day.slice(5)}</div>
           <div class="day-pct"><span class="badge ${badgeCls}">${pct.toFixed(0)}%</span></div>
           <div class="day-count">${stats.total} msgs</div>
@@ -1088,9 +1206,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (days.length <= maxInlineTiles) {
       dailyInlineGrid.innerHTML = tilesHtml;
+      bindDayTileClicks(dailyInlineGrid);
       dailyInlineSection.classList.remove('hidden');
     } else {
       dailyDetailsGrid.innerHTML = tilesHtml;
+      bindDayTileClicks(dailyDetailsGrid);
       dailyDetails.classList.remove('hidden');
       dailyDetails.open = false;
     }
@@ -1303,6 +1423,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function resetFilters() {
+    selectedDay = null;
+    updateDayFilterChips();
     reportersFilterInput.value = '';
     reportersOnlyFailCheckbox.checked = false;
     sendersFilterInput.value = '';
