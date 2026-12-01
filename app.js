@@ -330,6 +330,59 @@ document.addEventListener('DOMContentLoaded', () => {
     return parts.length > 0 ? parts.join('; ') : '–';
   }
 
+  function inferSenderCause(groupRecs) {
+    if (!groupRecs || groupRecs.length === 0) return '–';
+
+    const xmlReasons = new Set();
+    let spfAuthFails = 0;
+    let spfAlignFails = 0;
+    let dkimAuthFails = 0;
+    let dkimAlignFails = 0;
+    let dkimNoneCount = 0;
+    let totalMsgs = 0;
+    let failedMsgs = 0;
+
+    groupRecs.forEach(r => {
+      const c = r.count || 0;
+      totalMsgs += c;
+      if (r.dmarcPassed !== 'pass') {
+        failedMsgs += c;
+        if (r.reason && r.reason !== '–') xmlReasons.add(r.reason);
+      }
+      if (r.rawSpfResult !== 'pass') spfAuthFails += c;
+      if (r.spfAligned !== 'pass') spfAlignFails += c;
+      if (r.rawDkimResult !== 'pass') {
+        dkimAuthFails += c;
+        if (r.rawDkimResult === 'none') dkimNoneCount += c;
+      }
+      if (r.dkimAligned !== 'pass') dkimAlignFails += c;
+    });
+
+    if (xmlReasons.size > 0) {
+      return Array.from(xmlReasons).join(', ');
+    }
+
+    if (failedMsgs === 0) {
+      return spfAlignFails > 0 ? 'SPF align only (DKIM ok)' : 'All passing';
+    }
+
+    const causes = [];
+    if (dkimAlignFails > 0) {
+      causes.push(dkimNoneCount === dkimAuthFails && dkimAuthFails > 0 ? 'No DKIM (none)' : 'DKIM align');
+    } else if (dkimAuthFails > 0) {
+      causes.push('DKIM auth');
+    }
+
+    if (spfAlignFails > 0 && spfAuthFails === 0) {
+      causes.push('SPF align');
+    } else if (spfAuthFails > 0) {
+      causes.push('SPF auth');
+    }
+
+    if (causes.length === 0 && totalMsgs > 0) return 'DMARC fail';
+    return causes.join(' · ') || '–';
+  }
+
   function formatUnixDate(unixStr) {
     const ts = parseInt(unixStr, 10);
     if (isNaN(ts)) return '–';
@@ -697,6 +750,7 @@ document.addEventListener('DOMContentLoaded', () => {
           spfAlignFail: 0,
           dkimAuthFail: 0,
           dkimAlignFail: 0,
+          reportersSet: new Set(),
           records: []
         });
       }
@@ -710,11 +764,14 @@ document.addEventListener('DOMContentLoaded', () => {
       if (r.spfAligned !== 'pass') g.spfAlignFail += c;
       if (r.rawDkimResult !== 'pass') g.dkimAuthFail += c;
       if (r.dkimAligned !== 'pass') g.dkimAlignFail += c;
+      if (r.orgName) g.reportersSet.add(r.orgName);
       g.records.push(r);
     });
 
     return Array.from(grouped.values()).map(g => ({
       ...g,
+      reporterCount: g.reportersSet.size,
+      causeText: inferSenderCause(g.records),
       passPct: g.messages > 0 ? (g.passed / g.messages) * 100 : 0,
       spfText: formatSpfCell(g.messages, g.spfAuthFail, g.spfAlignFail),
       dkimText: formatDkimCell(g.messages, g.dkimAuthFail, g.dkimAlignFail)
@@ -1003,7 +1060,12 @@ document.addEventListener('DOMContentLoaded', () => {
       const sourceRecs = selectedDay
         ? currentRecords.filter(r => r.dayKey === selectedDay)
         : currentRecords;
-      let rows = groupSenders(sourceRecs);
+      const totalSenderMessages = sourceRecs.reduce((sum, r) => sum + (r.count || 0), 0);
+
+      let rows = groupSenders(sourceRecs).map(item => ({
+        ...item,
+        share: totalSenderMessages > 0 ? (item.messages / totalSenderMessages) * 100 : 0
+      }));
 
       if (onlyFail) {
         rows = rows.filter(r => r.failed > 0 || r.passPct < 100);
@@ -1012,21 +1074,19 @@ document.addEventListener('DOMContentLoaded', () => {
         rows = rows.filter(r =>
           r.sourceIp.toLowerCase().includes(query) ||
           r.headerFrom.toLowerCase().includes(query) ||
-          r.spfText.toLowerCase().includes(query) ||
-          r.dkimText.toLowerCase().includes(query)
+          r.causeText.toLowerCase().includes(query)
         );
       }
 
       rows.sort((a, b) => compareValues(a, b, sendersTableState.sortKey, sendersTableState.sortDir));
 
       const cols = [
-        { label: 'Source IP', key: 'sourceIp', sortable: true },
-        { label: 'Header From', key: 'headerFrom', sortable: true },
+        { label: 'Sender', key: 'sourceIp', sortable: true },
+        { label: 'Reporters', key: 'reporterCount', sortable: true },
         { label: 'Messages', key: 'messages', sortable: true },
-        { label: 'Failed', key: 'failed', sortable: true },
+        { label: 'Volume Share', key: 'share', sortable: true },
         { label: 'Pass %', key: 'passPct', sortable: true },
-        { label: 'SPF', key: 'spfText', sortable: true },
-        { label: 'DKIM', key: 'dkimText', sortable: true }
+        { label: 'Cause', key: 'causeText', sortable: true }
       ];
 
       const thead = document.querySelector('#sendersTable thead');
@@ -1036,7 +1096,7 @@ document.addEventListener('DOMContentLoaded', () => {
           sendersTableState.sortDir = sendersTableState.sortDir === 'asc' ? 'desc' : 'asc';
         } else {
           sendersTableState.sortKey = key;
-          sendersTableState.sortDir = (key === 'sourceIp' || key === 'headerFrom') ? 'asc' : 'desc';
+          sendersTableState.sortDir = (key === 'sourceIp' || key === 'causeText') ? 'asc' : 'desc';
         }
         renderSendersTable();
       });
@@ -1045,7 +1105,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       sendersBody.innerHTML = '';
       if (rows.length === 0) {
-        sendersBody.innerHTML = `<tr><td colspan="7" style="color:#64748b;">No matching senders.</td></tr>`;
+        sendersBody.innerHTML = `<tr><td colspan="6" style="color:#64748b;">No matching senders.</td></tr>`;
       } else {
         rows.forEach(item => {
           const badgeCls = getPercentBadgeClass(item.passPct);
@@ -1053,13 +1113,12 @@ document.addEventListener('DOMContentLoaded', () => {
           tr.className = 'clickable-row';
           tr.title = 'Click to see reporters for this sender';
           tr.innerHTML = `
-            <td class="mono"><strong>${formatIpWithLookup(item.sourceIp)}</strong></td>
-            <td class="mono">${item.headerFrom}</td>
+            <td class="mono"><strong>${formatIpWithLookup(item.sourceIp)}</strong><span class="sender-domain-sub">${item.headerFrom}</span></td>
+            <td>${item.reporterCount}</td>
             <td><strong>${item.messages}</strong></td>
-            <td>${item.failed}</td>
+            <td>${item.share.toFixed(1)}%</td>
             <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
-            <td class="metric-plain">${item.spfText}</td>
-            <td class="metric-plain">${item.dkimText}</td>
+            <td class="reason-text">${item.causeText}</td>
           `;
           tr.addEventListener('click', (e) => {
             if (e.target.closest('a.ip-lookup-link')) return;
@@ -1089,7 +1148,8 @@ document.addEventListener('DOMContentLoaded', () => {
             passed: 0,
             failed: 0,
             dispositions: new Set(),
-            reasons: new Set()
+            reasons: new Set(),
+            records: []
           });
         }
         const entry = byReporter.get(org);
@@ -1099,11 +1159,16 @@ document.addEventListener('DOMContentLoaded', () => {
         else entry.failed += c;
         if (rec.disposition) entry.dispositions.add(rec.disposition);
         if (rec.reason && rec.reason !== '–') entry.reasons.add(rec.reason);
+        entry.records.push(rec);
       });
 
       let rows = Array.from(byReporter.values()).map(entry => {
         const dispList = Array.from(entry.dispositions);
         const reasonList = Array.from(entry.reasons);
+        const causeFallback = inferSenderCause(entry.records);
+        const combinedReason = reasonList.length > 0
+          ? reasonList.join('; ')
+          : (causeFallback !== 'All passing' ? causeFallback : '–');
         return {
           orgName: entry.orgName,
           messages: entry.messages,
@@ -1111,7 +1176,7 @@ document.addEventListener('DOMContentLoaded', () => {
           passPct: entry.messages > 0 ? (entry.passed / entry.messages) * 100 : 0,
           dispText: dispList.join(', ') || '–',
           dispBadges: dispList.map(d => createBadge(d)).join(' ') || '–',
-          reasonText: reasonList.join('; ') || '–'
+          reasonText: combinedReason
         };
       });
 
@@ -1133,7 +1198,7 @@ document.addEventListener('DOMContentLoaded', () => {
         { label: 'Messages', key: 'messages', sortable: true },
         { label: 'Pass %', key: 'passPct', sortable: true },
         { label: 'Dispositions', key: 'dispText', sortable: true },
-        { label: 'Reason', key: 'reasonText', sortable: true }
+        { label: 'Reason / Cause', key: 'reasonText', sortable: true }
       ];
 
       const thead = document.querySelector('#sendersTable thead');
