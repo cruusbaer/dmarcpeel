@@ -189,6 +189,11 @@
       background-color: #f8fafc;
       font-size: 0.75rem;
       line-height: 1.3;
+      cursor: pointer;
+      user-select: none;
+    }
+    .day-tile:hover {
+      border-color: #64748b;
     }
     .day-tile.pass-tile {
       background-color: #f0fdf4;
@@ -202,6 +207,12 @@
       background-color: #fef2f2;
       border-color: #fecaca;
     }
+    .day-tile.selected-day {
+      outline: 2px solid #0f172a;
+      outline-offset: 1px;
+      border-color: #0f172a;
+      box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.12);
+    }
     .day-date {
       font-weight: 600;
       color: #334155;
@@ -214,6 +225,28 @@
     .day-count {
       color: #64748b;
       font-size: 0.7rem;
+    }
+    .day-filter-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      background-color: #e2e8f0;
+      color: #0f172a;
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 0.25rem 0.55rem;
+      border-radius: 5px;
+    }
+    .day-filter-clear {
+      background: transparent;
+      color: #0f172a;
+      padding: 0 0.2rem;
+      font-size: 0.85rem;
+      line-height: 1;
+      border-radius: 3px;
+    }
+    .day-filter-clear:hover:not(:disabled) {
+      background-color: #cbd5e1;
     }
     .warnings-container {
       margin-top: 1rem;
@@ -340,14 +373,21 @@
       font-weight: 700;
       color: #0f172a;
     }
-    a.ip-link {
+    a.ip-lookup-link {
+      margin-left: 0.4rem;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: #475569;
+      text-decoration: none;
+    }
+    a.ip-lookup-link:hover {
       color: #0f172a;
       text-decoration: underline;
-      text-decoration-color: #94a3b8;
     }
-    a.ip-link:hover {
-      color: #334155;
-      text-decoration-color: #0f172a;
+    .reason-text {
+      color: #475569;
+      font-size: 0.82rem;
     }
     .badge {
       display: inline-block;
@@ -529,6 +569,7 @@
             <input type="checkbox" id="reportersOnlyFailCheckbox">
             Only failures
           </label>
+          <span id="reportersDayChip" class="day-filter-chip hidden"></span>
         </div>
         <div class="toolbar-right">
           <span id="reportersRowCount">0 rows</span>
@@ -557,6 +598,7 @@
             <input type="checkbox" id="sendersOnlyFailCheckbox">
             Only failures
           </label>
+          <span id="sendersDayChip" class="day-filter-chip hidden"></span>
         </div>
         <div class="toolbar-right">
           <span id="sendersRowCount">0 rows</span>
@@ -609,7 +651,7 @@
           <ul class="info-list">
             <li><strong>Pass % Color Coding:</strong> DMARCpeel highlights pass rates as green at <code>98%</code> and above, yellow from <code>90%</code> up to under <code>98%</code>, and red below <code>90%</code> to help spot dips quickly.</li>
             <li><strong>Start with Top Reporters &amp; Daily Overview:</strong> Spot sudden single-day drops in <em>Daily Overview</em> and see if a receiving provider stands out in <em>Top Reporters</em>. Click a reporter row to inspect its records. Reporters are only messengers – do not contact receiving providers to fix your alignment.</li>
-            <li><strong>Investigate Top Senders &amp; Senders Table:</strong> Look at <code>Source IP</code> and <code>Header From</code> across all reporters, and sort or filter rows as needed. Click any IP address to look up its network owner and sort failures into three buckets:
+            <li><strong>Investigate Top Senders &amp; Senders Table:</strong> Look at <code>Source IP</code> and <code>Header From</code> across all reporters, and sort or filter rows as needed. Click <code>[ipinfo]</code> next to an IP address to look up its network owner and sort failures into three buckets:
               <ul>
                 <li><strong>Legitimate Services Missing Setup (Action Required):</strong> High or recurring volume from known cloud tools (CRMs, newsletter platforms, ticketing or billing apps) where <code>DKIM Auth</code> may pass under the vendor domain but <code>DKIM Align</code> or <code>SPF Align</code> fails. Configure custom DKIM signing (CNAME/TXT) and/or update SPF for your domain in that service.</li>
                 <li><strong>Forwarding &amp; Mailing Lists (Ignore):</strong> Low-volume failures from unrelated servers when messages are auto-forwarded or modified in transit. This is normal mail behavior and does not require DNS changes.</li>
