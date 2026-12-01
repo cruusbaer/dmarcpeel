@@ -1,5 +1,6 @@
 document.addEventListener('DOMContentLoaded', () => {
   const PAGE_SIZE = 5;
+  const TOP_LIMIT = 20;
 
   const openDirBtn = document.getElementById('openDirBtn');
   const dirInput = document.getElementById('dirInput');
@@ -11,6 +12,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const topReportersSection = document.getElementById('topReportersSection');
   const reporterTabs = document.getElementById('reporterTabs');
+  const topReportersHead = document.getElementById('topReportersHead');
   const topReportersBody = document.getElementById('topReportersBody');
   const repPrevBtn = document.getElementById('repPrevBtn');
   const repNextBtn = document.getElementById('repNextBtn');
@@ -18,6 +20,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const topSendersSection = document.getElementById('topSendersSection');
   const senderTabs = document.getElementById('senderTabs');
+  const topSendersHead = document.getElementById('topSendersHead');
   const topSendersBody = document.getElementById('topSendersBody');
   const sndPrevBtn = document.getElementById('sndPrevBtn');
   const sndNextBtn = document.getElementById('sndNextBtn');
@@ -30,7 +33,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const warningsWrapper = document.getElementById('warningsWrapper');
 
   const reportersDetails = document.getElementById('reportersDetails');
-  const tableHeaderRow = document.getElementById('tableHeaderRow');
   const tableBody = document.getElementById('tableBody');
   const detailNav = document.getElementById('detailNav');
   const backToOverviewBtn = document.getElementById('backToOverviewBtn');
@@ -40,7 +42,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const reportersRowCount = document.getElementById('reportersRowCount');
 
   const sendersDetails = document.getElementById('sendersDetails');
-  const sendersHeaderRow = document.getElementById('sendersHeaderRow');
   const sendersBody = document.getElementById('sendersBody');
   const senderDetailNav = document.getElementById('senderDetailNav');
   const backToSendersOverviewBtn = document.getElementById('backToSendersOverviewBtn');
@@ -222,18 +223,36 @@ document.addEventListener('DOMContentLoaded', () => {
     return 'fail-tile';
   }
 
-  function formatSpfCell(messages, spfAuthFail, spfAlignFail) {
-    if (!messages) return '0% auth / 0% align';
-    const authPct = (((messages - spfAuthFail) / messages) * 100).toFixed(0);
-    const alignPct = (((messages - spfAlignFail) / messages) * 100).toFixed(0);
-    return `${authPct}% auth / ${alignPct}% align`;
+  function isSubTab(tab) {
+    return tab === 'spf_auth' || tab === 'spf_align' || tab === 'dkim_auth' || tab === 'dkim_align';
   }
 
-  function formatDkimCell(messages, dkimAuthFail, dkimAlignFail) {
+  function getSubTabMeta(tab) {
+    const map = {
+      spf_auth: { field: 'spfAuthFail', label: 'SPF Auth Fail', highlight: 'spfAuth' },
+      spf_align: { field: 'spfAlignFail', label: 'SPF Align Fail', highlight: 'spfAlign' },
+      dkim_auth: { field: 'dkimAuthFail', label: 'DKIM Auth Fail', highlight: 'dkimAuth' },
+      dkim_align: { field: 'dkimAlignFail', label: 'DKIM Align Fail', highlight: 'dkimAlign' }
+    };
+    return map[tab] || null;
+  }
+
+  function formatSpfCell(messages, spfAuthFail, spfAlignFail, highlight = null) {
     if (!messages) return '0% auth / 0% align';
-    const authPct = (((messages - dkimAuthFail) / messages) * 100).toFixed(0);
-    const alignPct = (((messages - dkimAlignFail) / messages) * 100).toFixed(0);
-    return `${authPct}% auth / ${alignPct}% align`;
+    const authPct = `${(((messages - spfAuthFail) / messages) * 100).toFixed(0)}% auth`;
+    const alignPct = `${(((messages - spfAlignFail) / messages) * 100).toFixed(0)}% align`;
+    const authHtml = highlight === 'spfAuth' ? `<strong>${authPct}</strong>` : authPct;
+    const alignHtml = highlight === 'spfAlign' ? `<strong>${alignPct}</strong>` : alignPct;
+    return `${authHtml} / ${alignHtml}`;
+  }
+
+  function formatDkimCell(messages, dkimAuthFail, dkimAlignFail, highlight = null) {
+    if (!messages) return '0% auth / 0% align';
+    const authPct = `${(((messages - dkimAuthFail) / messages) * 100).toFixed(0)}% auth`;
+    const alignPct = `${(((messages - dkimAlignFail) / messages) * 100).toFixed(0)}% align`;
+    const authHtml = highlight === 'dkimAuth' ? `<strong>${authPct}</strong>` : authPct;
+    const alignHtml = highlight === 'dkimAlign' ? `<strong>${alignPct}</strong>` : alignPct;
+    return `${authHtml} / ${alignHtml}`;
   }
 
   function formatIpLink(ip) {
@@ -411,33 +430,29 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function sortGroupedRows(rows, activeTab) {
+    let filtered;
     if (activeTab === 'low_pct') {
-      return rows
+      filtered = rows
         .filter(r => r.messages >= 10 && r.passPct < 98)
         .sort((a, b) => a.passPct - b.passPct || b.failed - a.failed || b.messages - a.messages);
-    }
-    if (activeTab === 'volume') {
-      return rows
+    } else if (activeTab === 'volume') {
+      filtered = rows
         .filter(r => r.messages > 0)
         .sort((a, b) => b.messages - a.messages || b.failed - a.failed);
+    } else {
+      const subMeta = getSubTabMeta(activeTab);
+      const field = subMeta ? subMeta.field : 'failed';
+      filtered = rows
+        .filter(r => r[field] > 0)
+        .sort((a, b) => {
+          if (b[field] !== a[field]) return b[field] - a[field];
+          const rateA = a.messages > 0 ? a[field] / a.messages : 0;
+          const rateB = b.messages > 0 ? b[field] / b.messages : 0;
+          if (rateB !== rateA) return rateB - rateA;
+          return b.messages - a.messages;
+        });
     }
-    const fieldMap = {
-      failed: 'failed',
-      spf_auth: 'spfAuthFail',
-      spf_align: 'spfAlignFail',
-      dkim_auth: 'dkimAuthFail',
-      dkim_align: 'dkimAlignFail'
-    };
-    const field = fieldMap[activeTab] || 'failed';
-    return rows
-      .filter(r => r[field] > 0)
-      .sort((a, b) => {
-        if (b[field] !== a[field]) return b[field] - a[field];
-        const rateA = a.messages > 0 ? a[field] / a.messages : 0;
-        const rateB = b.messages > 0 ? b[field] / b.messages : 0;
-        if (rateB !== rateA) return rateB - rateA;
-        return b.messages - a.messages;
-      });
+    return filtered.slice(0, TOP_LIMIT);
   }
 
   function updatePagerUI(prevBtn, nextBtn, rangeEl, totalItems, pageIdx) {
@@ -465,6 +480,34 @@ document.addEventListener('DOMContentLoaded', () => {
     reportersDetails.classList.remove('hidden');
     reportersDetails.open = true;
     reportersDetails.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function renderTopListHeader(theadEl, firstCols, activeTab) {
+    const subMeta = getSubTabMeta(activeTab);
+    if (subMeta) {
+      theadEl.innerHTML = `
+        <tr>
+          ${firstCols.map(c => `<th>${c}</th>`).join('')}
+          <th>Messages</th>
+          <th>${subMeta.label}</th>
+          <th>DMARC Fail</th>
+          <th>Pass %</th>
+          <th>SPF</th>
+          <th>DKIM</th>
+        </tr>
+      `;
+    } else {
+      theadEl.innerHTML = `
+        <tr>
+          ${firstCols.map(c => `<th>${c}</th>`).join('')}
+          <th>Messages</th>
+          <th>Failed</th>
+          <th>Pass %</th>
+          <th>SPF</th>
+          <th>DKIM</th>
+        </tr>
+      `;
+    }
   }
 
   function renderTopReportersTable(records) {
@@ -502,19 +545,26 @@ document.addEventListener('DOMContentLoaded', () => {
     }));
 
     const sorted = sortGroupedRows(rows, activeReporterTab);
+    renderTopListHeader(topReportersHead, ['Reporter (Org)'], activeReporterTab);
     reporterPage = updatePagerUI(repPrevBtn, repNextBtn, repPageRange, sorted.length, reporterPage);
     const pageRows = sorted.slice(reporterPage * PAGE_SIZE, reporterPage * PAGE_SIZE + PAGE_SIZE);
 
+    const subMeta = getSubTabMeta(activeReporterTab);
+    const colCount = subMeta ? 7 : 6;
+
     topReportersBody.innerHTML = '';
     if (pageRows.length === 0) {
-      topReportersBody.innerHTML = `<tr><td colspan="6" style="color:#64748b;">No matching reporters for this tab.</td></tr>`;
+      topReportersBody.innerHTML = `<tr><td colspan="${colCount}" style="color:#64748b;">No matching reporters for this tab.</td></tr>`;
       return;
     }
 
     pageRows.forEach(item => {
       const badgeCls = getPercentBadgeClass(item.passPct);
-      const spfText = formatSpfCell(item.messages, item.spfAuthFail, item.spfAlignFail);
-      const dkimText = formatDkimCell(item.messages, item.dkimAuthFail, item.dkimAlignFail);
+      const spfHtml = formatSpfCell(item.messages, item.spfAuthFail, item.spfAlignFail, subMeta ? subMeta.highlight : null);
+      const dkimHtml = formatDkimCell(item.messages, item.dkimAuthFail, item.dkimAlignFail, subMeta ? subMeta.highlight : null);
+
+      const messagesHtml = activeReporterTab === 'volume' ? `<strong>${item.messages}</strong>` : `${item.messages}`;
+      const failedHtml = activeReporterTab === 'failed' ? `<strong>${item.failed}</strong>` : `${item.failed}`;
 
       const tr = document.createElement('tr');
       const canDrilldown = Boolean(directoryCache[item.orgName]);
@@ -523,14 +573,28 @@ document.addEventListener('DOMContentLoaded', () => {
         tr.title = 'Click to inspect this reporter in Reporters Table';
         tr.addEventListener('click', () => openReporterDrilldown(item.orgName));
       }
-      tr.innerHTML = `
-        <td><strong>${item.orgName}</strong></td>
-        <td><strong>${item.messages}</strong></td>
-        <td>${item.failed}</td>
-        <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
-        <td class="metric-plain">${spfText}</td>
-        <td class="metric-plain">${dkimText}</td>
-      `;
+
+      if (subMeta) {
+        const subFailVal = item[subMeta.field];
+        tr.innerHTML = `
+          <td><strong>${item.orgName}</strong></td>
+          <td>${item.messages}</td>
+          <td><strong>${subFailVal}</strong></td>
+          <td>${item.failed}</td>
+          <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
+          <td class="metric-plain">${spfHtml}</td>
+          <td class="metric-plain">${dkimHtml}</td>
+        `;
+      } else {
+        tr.innerHTML = `
+          <td><strong>${item.orgName}</strong></td>
+          <td>${messagesHtml}</td>
+          <td>${failedHtml}</td>
+          <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
+          <td class="metric-plain">${spfHtml}</td>
+          <td class="metric-plain">${dkimHtml}</td>
+        `;
+      }
       topReportersBody.appendChild(tr);
     });
   }
@@ -579,27 +643,51 @@ document.addEventListener('DOMContentLoaded', () => {
   function renderTopSendersTable(records) {
     const rows = groupSenders(records);
     const sorted = sortGroupedRows(rows, activeSenderTab);
+    renderTopListHeader(topSendersHead, ['Source IP', 'Header From'], activeSenderTab);
     senderPage = updatePagerUI(sndPrevBtn, sndNextBtn, sndPageRange, sorted.length, senderPage);
     const pageRows = sorted.slice(senderPage * PAGE_SIZE, senderPage * PAGE_SIZE + PAGE_SIZE);
 
+    const subMeta = getSubTabMeta(activeSenderTab);
+    const colCount = subMeta ? 8 : 7;
+
     topSendersBody.innerHTML = '';
     if (pageRows.length === 0) {
-      topSendersBody.innerHTML = `<tr><td colspan="7" style="color:#64748b;">No matching senders for this tab.</td></tr>`;
+      topSendersBody.innerHTML = `<tr><td colspan="${colCount}" style="color:#64748b;">No matching senders for this tab.</td></tr>`;
       return;
     }
 
     pageRows.forEach(item => {
       const badgeCls = getPercentBadgeClass(item.passPct);
+      const spfHtml = formatSpfCell(item.messages, item.spfAuthFail, item.spfAlignFail, subMeta ? subMeta.highlight : null);
+      const dkimHtml = formatDkimCell(item.messages, item.dkimAuthFail, item.dkimAlignFail, subMeta ? subMeta.highlight : null);
+
+      const messagesHtml = activeSenderTab === 'volume' ? `<strong>${item.messages}</strong>` : `${item.messages}`;
+      const failedHtml = activeSenderTab === 'failed' ? `<strong>${item.failed}</strong>` : `${item.failed}`;
+
       const tr = document.createElement('tr');
-      tr.innerHTML = `
-        <td class="mono"><strong>${formatIpLink(item.sourceIp)}</strong></td>
-        <td class="mono">${item.headerFrom}</td>
-        <td><strong>${item.messages}</strong></td>
-        <td>${item.failed}</td>
-        <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
-        <td class="metric-plain">${item.spfText}</td>
-        <td class="metric-plain">${item.dkimText}</td>
-      `;
+      if (subMeta) {
+        const subFailVal = item[subMeta.field];
+        tr.innerHTML = `
+          <td class="mono"><strong>${formatIpLink(item.sourceIp)}</strong></td>
+          <td class="mono">${item.headerFrom}</td>
+          <td>${item.messages}</td>
+          <td><strong>${subFailVal}</strong></td>
+          <td>${item.failed}</td>
+          <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
+          <td class="metric-plain">${spfHtml}</td>
+          <td class="metric-plain">${dkimHtml}</td>
+        `;
+      } else {
+        tr.innerHTML = `
+          <td class="mono"><strong>${formatIpLink(item.sourceIp)}</strong></td>
+          <td class="mono">${item.headerFrom}</td>
+          <td>${messagesHtml}</td>
+          <td>${failedHtml}</td>
+          <td><span class="badge ${badgeCls}">${item.passPct.toFixed(1)}%</span></td>
+          <td class="metric-plain">${spfHtml}</td>
+          <td class="metric-plain">${dkimHtml}</td>
+        `;
+      }
       topSendersBody.appendChild(tr);
     });
   }
