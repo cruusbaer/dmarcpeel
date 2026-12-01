@@ -363,6 +363,12 @@
     .mono {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
+    .sender-domain-sub {
+      display: block;
+      font-size: 0.78rem;
+      color: #64748b;
+      margin-top: 0.1rem;
+    }
     .metric-plain {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       color: #334155;
@@ -593,7 +599,7 @@
 
       <div class="table-toolbar">
         <div class="toolbar-left">
-          <input type="text" id="sendersFilterInput" class="filter-input" placeholder="Filter IP, Header From, reporter, disposition...">
+          <input type="text" id="sendersFilterInput" class="filter-input" placeholder="Filter IP, Header From, cause, reporter...">
           <label class="filter-checkbox-label">
             <input type="checkbox" id="sendersOnlyFailCheckbox">
             Only failures
