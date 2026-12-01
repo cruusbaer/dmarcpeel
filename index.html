@@ -334,6 +334,11 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       color: #334155;
       white-space: nowrap;
+      font-weight: 400;
+    }
+    .metric-plain strong {
+      font-weight: 700;
+      color: #0f172a;
     }
     a.ip-link {
       color: #0f172a;
@@ -447,7 +452,7 @@
       </div>
 
       <table>
-        <thead>
+        <thead id="topReportersHead">
           <tr>
             <th>Reporter (Org)</th>
             <th>Messages</th>
@@ -483,7 +488,7 @@
       </div>
 
       <table>
-        <thead>
+        <thead id="topSendersHead">
           <tr>
             <th>Source IP</th>
             <th>Header From</th>
