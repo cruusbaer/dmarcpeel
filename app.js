@@ -38,7 +38,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const reportersFilterInput = document.getElementById('reportersFilterInput');
   const reportersOnlyFailCheckbox = document.getElementById('reportersOnlyFailCheckbox');
   const reportersRowCount = document.getElementById('reportersRowCount');
-  const exportReportersCsvBtn = document.getElementById('exportReportersCsvBtn');
 
   const sendersDetails = document.getElementById('sendersDetails');
   const sendersHeaderRow = document.getElementById('sendersHeaderRow');
@@ -49,7 +48,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const sendersFilterInput = document.getElementById('sendersFilterInput');
   const sendersOnlyFailCheckbox = document.getElementById('sendersOnlyFailCheckbox');
   const sendersRowCount = document.getElementById('sendersRowCount');
-  const exportSendersCsvBtn = document.getElementById('exportSendersCsvBtn');
 
   const rawDetails = document.getElementById('rawDetails');
   const output = document.getElementById('output');
@@ -65,7 +63,6 @@ document.addEventListener('DOMContentLoaded', () => {
   let activeSenderTab = 'failed';
   let senderPage = 0;
 
-  // Reporters table state: mode 'overview' | 'detail'
   let reportersTableState = {
     mode: 'overview',
     orgName: null,
@@ -75,16 +72,12 @@ document.addEventListener('DOMContentLoaded', () => {
     sortDir: 'desc'
   };
 
-  // Senders table state: mode 'overview' | 'detail'
   let sendersTableState = {
     mode: 'overview',
     senderRow: null,
     sortKey: 'messages',
     sortDir: 'desc'
   };
-
-  let lastExportedReportersCsv = { filename: 'reporters.csv', headers: [], rows: [] };
-  let lastExportedSendersCsv = { filename: 'senders.csv', headers: [], rows: [] };
 
   let parserReady = false;
 
@@ -196,14 +189,6 @@ document.addEventListener('DOMContentLoaded', () => {
   sendersFilterInput.addEventListener('input', () => renderSendersTable());
   sendersOnlyFailCheckbox.addEventListener('change', () => renderSendersTable());
 
-  exportReportersCsvBtn.addEventListener('click', () => {
-    downloadCsv(lastExportedReportersCsv.filename, lastExportedReportersCsv.headers, lastExportedReportersCsv.rows);
-  });
-
-  exportSendersCsvBtn.addEventListener('click', () => {
-    downloadCsv(lastExportedSendersCsv.filename, lastExportedSendersCsv.headers, lastExportedSendersCsv.rows);
-  });
-
   window.addEventListener('resize', () => {
     if (currentDailyMap.size > 0) {
       renderDailyOverview(currentDailyMap);
@@ -300,31 +285,6 @@ document.addEventListener('DOMContentLoaded', () => {
       return 0;
     }
     return String(valA || '').localeCompare(String(valB || '')) * mult;
-  }
-
-  function escapeCsvField(val) {
-    const str = val === null || val === undefined ? '' : String(val);
-    const safe = /^[=+\-@]/.test(str) ? `'${str}` : str;
-    if (/[",\n\r;]/.test(safe)) {
-      return `"${safe.replace(/"/g, '""')}"`;
-    }
-    return safe;
-  }
-
-  function downloadCsv(filename, headers, rows) {
-    const lines = [
-      headers.map(escapeCsvField).join(','),
-      ...rows.map(r => r.map(escapeCsvField).join(','))
-    ];
-    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function renderSortableHeaderRow(columns, activeKey, activeDir, onSort) {
@@ -709,7 +669,9 @@ document.addEventListener('DOMContentLoaded', () => {
         { label: 'DMARC Pass %', key: 'passPct', sortable: true }
       ];
 
-      tableHeaderRow.replaceWith(renderSortableHeaderRow(cols, reportersTableState.sortKey, reportersTableState.sortDir, (key) => {
+      const thead = document.querySelector('#resultTable thead');
+      thead.innerHTML = '';
+      const newTr = renderSortableHeaderRow(cols, reportersTableState.sortKey, reportersTableState.sortDir, (key) => {
         if (reportersTableState.sortKey === key) {
           reportersTableState.sortDir = reportersTableState.sortDir === 'asc' ? 'desc' : 'asc';
         } else {
@@ -717,11 +679,9 @@ document.addEventListener('DOMContentLoaded', () => {
           reportersTableState.sortDir = key === 'orgName' ? 'asc' : 'desc';
         }
         renderReportersTable();
-      }));
-      // Re-bind reference to current header row inside table
-      const currentHead = document.querySelector('#resultTable thead');
-      const freshTr = currentHead.querySelector('tr');
-      tableHeaderRow.id = 'tableHeaderRow';
+      });
+      newTr.id = 'tableHeaderRow';
+      thead.appendChild(newTr);
 
       tableBody.innerHTML = '';
       if (rows.length === 0) {
@@ -747,13 +707,6 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       reportersRowCount.textContent = `${rows.length} row${rows.length === 1 ? '' : 's'}`;
-      lastExportedReportersCsv = {
-        filename: 'dmarcpeel-reporters-overview.csv',
-        headers: ['Reporter (Org)', 'Reports', 'Total Messages', 'Volume Share %', 'DMARC Pass %'],
-        rows: rows.map(r => [r.orgName, r.fileCount, r.totalMessages, r.share.toFixed(1), r.passPct.toFixed(1)])
-      };
-      // Keep freshTr in scope cleanly
-      void freshTr;
     } else {
       detailNav.classList.remove('hidden');
       let rows = aggregateRecords(reportersTableState.records);
@@ -830,23 +783,6 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       reportersRowCount.textContent = `${rows.length} row${rows.length === 1 ? '' : 's'}`;
-      const slugOrg = (reportersTableState.orgName || 'reporter').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-      lastExportedReportersCsv = {
-        filename: `dmarcpeel-${slugOrg}.csv`,
-        headers: ['Reporter', 'Source IP', 'Count', 'Header From', 'Disposition', 'DMARC', 'SPF Auth', 'SPF Align', 'DKIM Auth', 'DKIM Align'],
-        rows: rows.map(r => [
-          reportersTableState.orgName || '',
-          r.sourceIp,
-          r.count,
-          r.headerFrom,
-          r.disposition,
-          r.dmarcPassed,
-          r.rawSpfResult,
-          r.spfAligned,
-          r.rawDkimResult,
-          r.dkimAligned
-        ])
-      };
     }
   }
 
@@ -941,11 +877,6 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       sendersRowCount.textContent = `${rows.length} row${rows.length === 1 ? '' : 's'}`;
-      lastExportedSendersCsv = {
-        filename: 'dmarcpeel-senders.csv',
-        headers: ['Source IP', 'Header From', 'Messages', 'Failed', 'Pass %', 'SPF', 'DKIM'],
-        rows: rows.map(r => [r.sourceIp, r.headerFrom, r.messages, r.failed, r.passPct.toFixed(1), r.spfText, r.dkimText])
-      };
     } else {
       senderDetailNav.classList.remove('hidden');
       const senderRow = sendersTableState.senderRow;
@@ -1033,19 +964,6 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       sendersRowCount.textContent = `${rows.length} row${rows.length === 1 ? '' : 's'}`;
-      const slugIp = (senderRow ? senderRow.sourceIp : 'sender').replace(/[^a-zA-Z0-9.-]+/g, '_');
-      lastExportedSendersCsv = {
-        filename: `dmarcpeel-sender-${slugIp}.csv`,
-        headers: ['Source IP', 'Header From', 'Reporter (Org)', 'Messages', 'Pass %', 'Dispositions'],
-        rows: rows.map(r => [
-          senderRow ? senderRow.sourceIp : '',
-          senderRow ? senderRow.headerFrom : '',
-          r.orgName,
-          r.messages,
-          r.passPct.toFixed(1),
-          r.dispText
-        ])
-      };
     }
   }
 
